@@ -230,7 +230,9 @@ async def test_runtime_process_tracking_and_cleanup_resolve_dir_links(
     _create_dir_link(current_link, version_dir)
 
     # 另一个独立安装目录的同名进程，绝不能被误匹配。
-    other_exe = tmp_path / "other" / "data" / "apps" / "ok-nte" / "working" / "ok-nte.exe"
+    other_exe = (
+        tmp_path / "other" / "data" / "apps" / "ok-nte" / "working" / "ok-nte.exe"
+    )
     other_exe.parent.mkdir(parents=True)
     other_exe.touch()
 
@@ -256,7 +258,9 @@ async def test_runtime_process_tracking_and_cleanup_resolve_dir_links(
     assert real_body_exe.resolve() in cleanup
 
     # 无论是完全解析的 persist 路径，还是只解开 current 层的中间路径，都应立即识别本体进程。
-    intermediate_exe = version_dir / "data" / "apps" / "ok-nte" / "working" / "ok-nte.exe"
+    intermediate_exe = (
+        version_dir / "data" / "apps" / "ok-nte" / "working" / "ok-nte.exe"
+    )
     for reported_exe in (real_body_exe, intermediate_exe):
         other_proc = SimpleNamespace(
             pid=11111,
@@ -279,7 +283,9 @@ async def test_runtime_process_tracking_and_cleanup_resolve_dir_links(
             "process_iter",
             lambda procs=(other_proc, body_proc): list(procs),
         )
-        await manager.search_runtime_process(timeout_seconds=1.0, min_create_time=1000.0)
+        await manager.search_runtime_process(
+            timeout_seconds=1.0, min_create_time=1000.0
+        )
         assert manager.target_process is body_proc
         assert manager._target_info is not None
         assert manager._target_info.exe == str(reported_exe)
@@ -299,4 +305,6 @@ async def test_runtime_process_tracking_and_cleanup_resolve_dir_links(
         lambda: [only_other_proc],
     )
     with pytest.raises(RuntimeError, match="未找到 OK-NTE 本体进程"):
-        await manager.search_runtime_process(timeout_seconds=0.05, min_create_time=1000.0)
+        await manager.search_runtime_process(
+            timeout_seconds=0.05, min_create_time=1000.0
+        )
