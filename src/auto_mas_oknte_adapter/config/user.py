@@ -17,7 +17,8 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Any, ClassVar, Literal, NamedTuple
+from datetime import datetime
+from typing import Annotated, Any, ClassVar, Literal
 from uuid import UUID
 
 from auto_mas_core import TagItem, UserEntry
@@ -29,14 +30,13 @@ from auto_mas_core.host.config import (
     encrypted,
     legacy,
     ref,
+    tz,
     ui,
     virtual_field,
 )
 from auto_mas_core.host.config_types import FilePath, WindowsNameString
 from auto_mas_core.host.models_config_queue import Webhook
 from auto_mas_core.host.models_config_shared import (
-    AccountRunFields,
-    AccountRunStatusFields,
     none_as,
 )
 from auto_mas_core.host.utils import constants as _utils_constants
@@ -87,13 +87,6 @@ def _tag_remained_days(config: Any) -> dict:
     }
 
 
-class _LegacyAccountInfo(NamedTuple):
-    """待移除。仅供旧版 UserData 的 Python 读取方使用，不进入配置模型。"""
-
-    Name: str
-    PlanMode: UUID | Literal["Fixed"]
-
-
 class OkNteUserConfig(UserEntry):
     """OK-NTE 账号配置（ok-script 线）"""
 
@@ -105,13 +98,13 @@ class OkNteUserConfig(UserEntry):
         script = self.parent.parent if self.parent is not None else None
         return (
             UiVisibility.SHOW
-            if script is not None and script.Game.Enabled
+            if script is not None and script.game_options.enabled
             else UiVisibility.HIDE
         )
 
     related_config: ClassVar = {}
 
-    OKNTE_TASK_BOOK: ClassVar[dict[int, str]] = {
+    oknte_task_book: ClassVar[dict[int, str]] = {
         1: "启动游戏",
         2: "日常任务",
         3: "自动钓鱼",
@@ -133,13 +126,36 @@ class OkNteUserConfig(UserEntry):
         19: "影院约会",
     }
 
-    class DataFields(AccountRunFields, AccountRunStatusFields):
-        LastTaskIndex: Annotated[int, Field(ge=0, le=9999)] = Field(
+    class DataFields(ConfigGroup):
+        last_proxy_date: Annotated[
+            datetime,
+            tz(_utils_constants.UTC4),
+            ui(format="date"),
+            legacy(group="Data", name="LastProxyDate"),
+        ] = Field(
+            description="上次代理日期",
+            default_factory=lambda: datetime(2000, 1, 1, tzinfo=_utils_constants.UTC4),
+        )
+
+        last_proxy_status: Annotated[
+            Literal["未知", "成功", "失败", "维护中", "运行中"],
+            legacy(group="Data", name="LastProxyStatus"),
+        ] = Field(
+            description="上次代理状态（未知/成功/失败）", default_factory=lambda: "未知"
+        )
+
+        proxy_times: Annotated[
+            int, Field(ge=0, le=9999), legacy(group="Data", name="ProxyTimes")
+        ] = Field(description="代理次数", default_factory=lambda: 0)
+
+        last_task_index: Annotated[
+            int, Field(ge=0, le=9999), legacy(group="Data", name="LastTaskIndex")
+        ] = Field(
             description="上次运行的 ok-nte 任务序号（-t N）",
             default_factory=lambda: 0,
         )
 
-    Data: DataFields = Field(default_factory=DataFields)
+    data: DataFields = Field(default_factory=DataFields)
 
     @model_validator(mode="before")
     @classmethod
@@ -209,7 +225,7 @@ class OkNteUserConfig(UserEntry):
                 default="Fixed",
                 allow_values=("Fixed",),
                 entry_types=(OkNtePlanConfig,),
-                display_field="Info.Name",
+                display_field="info.name",
             ),
             legacy(group="Info", name="PlanMode"),
         ] = Field(default="Fixed", description="固定配置或 OkNte 计划表")
@@ -237,11 +253,6 @@ class OkNteUserConfig(UserEntry):
 
     info: InfoFields = Field(default_factory=InfoFields)
 
-    @property
-    def Info(self) -> _LegacyAccountInfo:
-        """兼容旧宿主的账号恢复检查。改读 info.name 和 info.plan_mode 后移除。"""
-        return _LegacyAccountInfo(self.info.name, self.info.plan_mode)
-
     class NotifyFields(UserEntry.Notify):
         if_send_statistic: Annotated[
             bool,
@@ -265,30 +276,32 @@ class OkNteUserConfig(UserEntry):
     notify: NotifyFields = Field(default_factory=NotifyFields)
 
     class TaskFields(ConfigGroup):
-        ExitOnFinish: bool = Field(
-            description="任务结束后退出（-e）", default_factory=lambda: True
+        exit_on_finish: Annotated[bool, legacy(group="Task", name="ExitOnFinish")] = (
+            Field(description="任务结束后退出（-e）", default_factory=lambda: True)
         )
 
-        TaskIndex: Annotated[int, Field(ge=1, le=19), none_as(1)] = Field(
+        task_index: Annotated[
+            int, Field(ge=1, le=19), none_as(1), legacy(group="Task", name="TaskIndex")
+        ] = Field(
             default_factory=lambda: 2,
             description="ok-nte.exe -t N -e；新版上游 DailyRoutineTask 是 -t 2",
         )
 
-    Task: TaskFields = Field(default_factory=TaskFields)
+    task: TaskFields = Field(default_factory=TaskFields)
     custom_webhooks: Annotated[
         ConfigCollection[Webhook], legacy(group="", name="Notify_CustomWebhooks")
     ] = collection(Webhook)
 
     def getTags(self) -> list[dict[str, str]]:
         tags = []
-        last_status = self.Data.LastProxyStatus
+        last_status = self.data.last_proxy_status
         tags.append(
             {
                 "text": f"上次：{_tag_last_status(last_status)}",
                 "color": "red" if last_status == "失败" else "green",
             }
         )
-        last_task_index = int(self.Data.LastTaskIndex or 0)
+        last_task_index = int(self.data.last_task_index or 0)
         task_label = self.OKNTE_TASK_BOOK.get(last_task_index, "未知")
         tags.append({"text": f"任务：{task_label}", "color": "orange"})
         tags.append(_tag_remained_days(self))

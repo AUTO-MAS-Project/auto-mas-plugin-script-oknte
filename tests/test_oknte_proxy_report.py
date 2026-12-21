@@ -153,10 +153,10 @@ async def test_check_logs_skip_reason_on_real_task_user(
         account.info.remained_day = 0
     else:
         expander.script_info._run_days = ("Monday",)
-        expander.script_config.Run.ProxyTimesLimit = 1
+        expander.script_config.run.proxy_times_limit = 1
         await expander.script_config.commit()
-        account.Data.ProxyTimes = 1
-        account.Data.LastProxyDate = datetime.now(tz=UTC4)
+        account.data.proxy_times = 1
+        account.data.last_proxy_date = datetime.now(tz=UTC4)
         assert expander.task_info.is_queue_task
     await account.commit()
     worker = AutoProxyTask(expander, user, account)

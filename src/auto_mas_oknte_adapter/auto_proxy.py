@@ -123,7 +123,7 @@ _INVALID_CLIENT_MESSAGE = (
     "启动器路径填在启动器栏"
 )
 
-# 启动方式（Game.LaunchMode）在调度台摘要里的展示文案；未知值按默认的 Autoplay 显示
+# 启动方式（Game.launch_mode）在调度台摘要里的展示文案；未知值按默认的 Autoplay 显示
 _LAUNCH_MODE_LABELS = {
     "Autoplay": "静默启动",
     "LauncherUi": "启动器界面启动",
@@ -169,7 +169,7 @@ def _yes_no(value: bool) -> str:
     return "是" if value else "否"
 
 
-# 对齐 MaaEnd：专项内置致命日志片段（非账号 Success/Error 配置）；`Script.ErrorLog` 仅追加补充子串
+# 对齐 MaaEnd：专项内置致命日志片段（非账号 Success/Error 配置）；`Script.error_log` 仅追加补充子串
 _OKNTE_BUILTIN_FATAL = {
     "disconnected": ("connected:False", "OK-NTE 未连接游戏客户端"),
     "resolution_error": ("Resolution Error", "OK-NTE 游戏分辨率不符合要求"),
@@ -570,11 +570,11 @@ class AutoProxyTask(AutoProxyWorker):
         self._replay = FailureReplay()
         self.game_manager: ClientProcess | None = (
             ClientProcess(device=device)
-            if self.script_config.Game.Enabled
-            and (self.script_config.Game.Type != "Client" or device is not None)
+            if self.script_config.game_options.enabled
+            and (self.script_config.game_options.type != "Client" or device is not None)
             and (
-                self.script_config.Game.LaunchBeforeTask
-                or self.script_config.Game.CloseOnFinish
+                self.script_config.game_options.launch_before_task
+                or self.script_config.game_options.close_on_finish
             )
             else None
         )
@@ -619,30 +619,33 @@ class AutoProxyTask(AutoProxyWorker):
 
     async def _reset_daily_proxy_count(self) -> None:
         self.curdate = datetime.now(tz=UTC4).strftime("%Y-%m-%d")
-        if self.cur_user_config.Data.LastProxyDate.strftime("%Y-%m-%d") != self.curdate:
-            self.cur_user_config.Data.LastProxyDate = datetime.now(tz=UTC4)
+        if (
+            self.cur_user_config.data.last_proxy_date.strftime("%Y-%m-%d")
+            != self.curdate
+        ):
+            self.cur_user_config.data.last_proxy_date = datetime.now(tz=UTC4)
             await self.cur_user_config.commit()
-            self.cur_user_config.Data.ProxyTimes = 0
+            self.cur_user_config.data.proxy_times = 0
             await self.cur_user_config.commit()
 
     async def check(self) -> str | None:
-        script_root_path = self.script_config.Info.RootPath
+        script_root_path = self.script_config.info.root_path
         if not script_root_path or not script_root_path.is_dir():
             return "请设置 OK-NTE 脚本路径"
         if (
-            not self.script_config.Script.ScriptPath
-            or not self.script_config.Script.ScriptPath.is_file()
+            not self.script_config.script.script_path
+            or not self.script_config.script.script_path.is_file()
         ):
             return "请设置 OK-NTE 脚本路径"
         # prepare() 依赖以下路径，未配置时在启动前拦截，避免任务中途崩溃
-        if self.script_config.Script.LogPath is None:
+        if self.script_config.script.log_path is None:
             return "请设置 OK-NTE 日志路径"
-        if self.script_config.Script.ConfigPath is None:
+        if self.script_config.script.config_path is None:
             return "请设置 OK-NTE 配置文件路径"
 
         if (
             self.cur_user_config.info.plan_mode != "Fixed"
-            and self.script_config.Script.ConfigPathMode == "File"
+            and self.script_config.script.config_path_mode == "File"
         ):
             return "OK-NTE 计划需要文件夹配置模式，请选择日常配置所在文件夹"
 
@@ -650,10 +653,10 @@ class AutoProxyTask(AutoProxyWorker):
         # 单独运行脚本是用户主动指定的一次性运行，不受单日代理次数上限约束
         if (
             self.task_info.is_queue_task
-            and self.script_config.Run.ProxyTimesLimit != 0
+            and self.script_config.run.proxy_times_limit != 0
             and (
-                self.cur_user_config.Data.ProxyTimes
-                >= self.script_config.Run.ProxyTimesLimit
+                self.cur_user_config.data.proxy_times
+                >= self.script_config.run.proxy_times_limit
             )
         ):
             await self._skip_before_run("今日代理次数已达上限, 跳过该账号")
@@ -668,9 +671,9 @@ class AutoProxyTask(AutoProxyWorker):
             return "未找到 OK-NTE 脚本原有配置，请先在 OK-NTE 中保存设置"
 
         if (
-            self.script_config.Game.Enabled
-            and self.script_config.Game.Type == "Client"
-            and self.script_config.Game.LaunchBeforeTask
+            self.script_config.game_options.enabled
+            and self.script_config.game_options.type == "Client"
+            and self.script_config.game_options.launch_before_task
         ):
             client_path = (
                 client_executable_path(self.user_config, device=self.device)
@@ -684,16 +687,18 @@ class AutoProxyTask(AutoProxyWorker):
             if self._resolve_launcher_path(use_script_fallback=False) is None:
                 return "请设置异环启动器路径"
         if (
-            self.script_config.Game.Enabled
-            and self.script_config.Game.Type == "URL"
-            and self.script_config.Game.LaunchBeforeTask
+            self.script_config.game_options.enabled
+            and self.script_config.game_options.type == "url"
+            and self.script_config.game_options.launch_before_task
         ):
-            if not str(self.script_config.Game.URL or "").strip():
+            if not str(self.script_config.game_options.url or "").strip():
                 return "请设置异环游戏 URL"
-            if not str(self.script_config.Game.ProcessName or "").strip():
+            if not str(self.script_config.game_options.process_name or "").strip():
                 return "请设置异环游戏进程名称"
 
-        self.task_index = 2 if self.plan_active else self.cur_user_config.Task.TaskIndex
+        self.task_index = (
+            2 if self.plan_active else self.cur_user_config.task.task_index
+        )
         try:
             self.task_cli_value = await asyncio.to_thread(
                 task_argument, script_root_path, self.task_index
@@ -719,20 +724,20 @@ class AutoProxyTask(AutoProxyWorker):
         self.user_start_time = datetime.now()
         self.log_start_time = datetime.now().astimezone()
 
-        script_root_path = self.script_config.Info.RootPath
+        script_root_path = self.script_config.info.root_path
         if script_root_path is None:
             raise ValueError("RootPath未配置，请检查路径设置")
         self.script_root_path = script_root_path
-        script_exe_path = self.script_config.Script.ScriptPath
+        script_exe_path = self.script_config.script.script_path
         if script_exe_path is None:
             raise ValueError("ScriptPath未配置，请检查路径设置")
         self.script_exe_path = script_exe_path
 
-        script_log_path = self.script_config.Script.LogPath
+        script_log_path = self.script_config.script.log_path
         if script_log_path is None:
             raise ValueError("LogPath未配置，请检查路径设置")
         self.script_log_path = script_log_path
-        self.log_format = self.script_config.Script.LogPathFormat or ""
+        self.log_format = self.script_config.script.log_path_format or ""
         if self.log_format:
             with suppress(ValueError):
                 datetime.strptime(self.script_log_path.stem, self.log_format)
@@ -741,28 +746,30 @@ class AutoProxyTask(AutoProxyWorker):
             self.log_format = self.script_log_path.name
 
         self.log_time_range = (
-            self.script_config.Script.LogTimeStart - 1,
-            self.script_config.Script.LogTimeEnd,
+            self.script_config.script.log_time_start - 1,
+            self.script_config.script.log_time_end,
         )
-        self.log_time_format = self.script_config.Script.LogTimeFormat
+        self.log_time_format = self.script_config.script.log_time_format
         # 成功/失败标志：按显式模式编译，Split 为存量「|」分隔关键字子串包含，
         # Regex 为整条正则；非法正则视为已配置但永不命中，不中断任务执行
-        script = self.script_config.Script
+        script = self.script_config.script
         self.log_signs = {
             **{
                 key: compile_log_signs(needle)
                 for key, (needle, _) in _OKNTE_BUILTIN_FATAL.items()
             },
-            "failure": compile_log_signs(script.ErrorLog, script.ErrorLogMode),
+            "failure": compile_log_signs(script.error_log, script.error_log_mode),
             "builtin_success": _OKNTE_BUILTIN_SUCCESS,
-            "success": compile_log_signs(script.SuccessLog, script.SuccessLogMode),
+            "success": compile_log_signs(script.success_log, script.success_log_mode),
         }
         for key, name in (("success", "成功"), ("failure", "失败")):
             if self.log_signs[key].invalid:
                 logger.warning(f"OK-NTE {name}日志正则语法错误，该标志将不会命中")
         if not self.log_signs["failure"].configured:
             # 回退到 OkNteConfig 的 ErrorLog 默认串（唯一来源，不在此另抄一份）
-            self.log_signs["failure"] = compile_log_signs(OkNteConfig().Script.ErrorLog)
+            self.log_signs["failure"] = compile_log_signs(
+                OkNteConfig().script.error_log
+            )
             logger.warning(
                 "OK-NTE ErrorLog 去掉过宽容词后为空，已回退为内置默认失败关键词"
             )
@@ -780,9 +787,9 @@ class AutoProxyTask(AutoProxyWorker):
 
         # 当前账号配置
 
-        self.exit_on_finish = bool(self.cur_user_config.Task.ExitOnFinish)
+        self.exit_on_finish = bool(self.cur_user_config.task.exit_on_finish)
 
-        extra_args = split_args(self.script_config.Script.Arguments)
+        extra_args = split_args(self.script_config.script.arguments)
 
         self.oknte_args = ["-t", self.task_cli_value]
         if self.exit_on_finish:
@@ -790,9 +797,9 @@ class AutoProxyTask(AutoProxyWorker):
         self.oknte_args.extend(extra_args)
 
         # 游戏配置（对齐通用脚本逻辑）；启动器路径在启动时经 _resolve_launcher_path 解析
-        self.game_url = self.script_config.Game.URL
-        self.game_process_name = self.script_config.Game.ProcessName
-        script_config_path = self.script_config.Script.ConfigPath
+        self.game_url = self.script_config.game_options.url
+        self.game_process_name = self.script_config.game_options.process_name
+        script_config_path = self.script_config.script.config_path
         if script_config_path is None:
             raise ValueError("ConfigPath未配置，请检查路径设置")
         self.script_config_path = script_config_path
@@ -811,7 +818,7 @@ class AutoProxyTask(AutoProxyWorker):
         prepare()，此时 self.script_config_path 尚未赋值。
         """
 
-        target = self.script_config.Script.ConfigPath
+        target = self.script_config.script.config_path
         if target is None:
             return False
         temp = Path.cwd() / "data" / self.script_info.script_id / "Temp"
@@ -820,7 +827,7 @@ class AutoProxyTask(AutoProxyWorker):
         )
         if snapshot is not None and not snapshot.original_exists:
             return False
-        if self.script_config.Script.ConfigPathMode == "File":
+        if self.script_config.script.config_path_mode == "File":
             return target.is_file()
         with suppress(OSError):
             return target.is_dir() and any(target.iterdir())
@@ -860,7 +867,7 @@ class AutoProxyTask(AutoProxyWorker):
             return mas_config_dir
 
         mas_config_dir.mkdir(parents=True, exist_ok=True)
-        if self.script_config.Script.ConfigPathMode == "File":
+        if self.script_config.script.config_path_mode == "File":
             native = Path.cwd() / f"data/{self.script_info.script_id}/Temp/config.temp"
             source = native if native.is_file() else self.script_config_path
             if not source.is_file():
@@ -887,7 +894,7 @@ class AutoProxyTask(AutoProxyWorker):
             raise RuntimeError("无法确认旧 OK-NTE 进程已退出，已停止下发配置")
 
         temp = Path.cwd() / "data" / self.script_info.script_id / "Temp"
-        folder_mode = self.script_config.Script.ConfigPathMode == "Folder"
+        folder_mode = self.script_config.script.config_path_mode == "Folder"
         quick = user_uses_quick_config(self.cur_user_config)
         if not self.native_base or quick:
             archive_mas_runtime_backup(
@@ -1008,10 +1015,10 @@ class AutoProxyTask(AutoProxyWorker):
                     # 单文件模式下仅应用与目标文件名（忽略大小写）一致的计划项，避免越界改写兄弟文件
                     filtered_configs = {
                         name: patch
-                        for name, patch in plan_key.Configs.items()
+                        for name, patch in plan_key.configs.items()
                         if name.casefold() == live.name.casefold()
                     }
-                    plan_key = plan_key.model_copy(update={"Configs": filtered_configs})
+                    plan_key = plan_key.model_copy(update={"configs": filtered_configs})
                 apply_plan(target_dir, plan_key)
             self.daily_activity_required, self.daily_claim_required = (
                 _oknte_daily_requirements(target_dir)
@@ -1043,7 +1050,7 @@ class AutoProxyTask(AutoProxyWorker):
             else self._oknte_mas_config_dir()
         )
         mas_config_dir.mkdir(parents=True, exist_ok=True)
-        if self.script_config.Script.ConfigPathMode == "Folder":
+        if self.script_config.script.config_path_mode == "Folder":
             if quick:
                 managed_files = getattr(self, "_managed_quick_files", set())
                 if managed_files:
@@ -1056,7 +1063,7 @@ class AutoProxyTask(AutoProxyWorker):
                 shutil.copytree(
                     self.script_config_path, mas_config_dir, dirs_exist_ok=True
                 )
-        elif self.script_config.Script.ConfigPathMode == "File":
+        elif self.script_config.script.config_path_mode == "File":
             if quick:
                 managed_files = getattr(self, "_managed_quick_files", set())
                 if managed_files:
@@ -1078,13 +1085,15 @@ class AutoProxyTask(AutoProxyWorker):
     def _game_config_summary_lines(self) -> list[str]:
         """游戏配置摘要行（调度台展示用）。"""
 
-        game_args = str(self.script_config.Game.Arguments or "").strip()
-        launch_mode = str(self.script_config.Game.LaunchMode or "Autoplay").strip()
+        game_args = str(self.script_config.game_options.arguments or "").strip()
+        launch_mode = str(
+            self.script_config.game_options.launch_mode or "Autoplay"
+        ).strip()
         return [
             f"[游戏配置] 账号: {self.cur_user_item.name}",
-            f"  启用游戏配置: {_yes_no(bool(self.script_config.Game.Enabled))}",
-            f"  任务前启动游戏: {_yes_no(bool(self.script_config.Game.LaunchBeforeTask))}",
-            f"  任务后关闭游戏: {_yes_no(bool(self.script_config.Game.CloseOnFinish))}",
+            f"  启用游戏配置: {_yes_no(bool(self.script_config.game_options.enabled))}",
+            f"  任务前启动游戏: {_yes_no(bool(self.script_config.game_options.launch_before_task))}",
+            f"  任务后关闭游戏: {_yes_no(bool(self.script_config.game_options.close_on_finish))}",
             f"  启动方式: {_LAUNCH_MODE_LABELS.get(launch_mode, _LAUNCH_MODE_LABELS['Autoplay'])}",
             f"  启动参数: {game_args or '（无）'}",
         ]
@@ -1141,7 +1150,7 @@ class AutoProxyTask(AutoProxyWorker):
     async def _mas_launch_game_before_task(self) -> None:
         """MAS 接管启动游戏，并将各步骤写入调度台日志。"""
 
-        game_type = self.script_config.Game.Type
+        game_type = self.script_config.game_options.type
         await self._push_dispatch_log("正在准备由 MAS 启动游戏...")
 
         if game_type == "Client" and self.device is None:
@@ -1170,11 +1179,13 @@ class AutoProxyTask(AutoProxyWorker):
                 raise RuntimeError(
                     "未找到异环启动器路径，请重新选择游戏目录以定位 NTELauncher 启动器"
                 )
-            # 启动方式（Game.LaunchMode）：Autoplay = 静默启动（启动器带 /autoplay
+            # 启动方式（Game.launch_mode）：Autoplay = 静默启动（启动器带 /autoplay
             # 后台拉起，无需点击「开始游戏」）；LauncherUi = 启动器界面启动（打开启动器
             # 界面，由 launcher_start 的 OCR 交互点击「开始游戏」）。空值与非法值都按
             # Autoplay 处理，即保持现状行为。
-            launch_mode = str(self.script_config.Game.LaunchMode or "Autoplay").strip()
+            launch_mode = str(
+                self.script_config.game_options.launch_mode or "Autoplay"
+            ).strip()
             # 启动器交互在后台线程内同步执行，on_log 契约是同步回调；
             # _push_dispatch_log 是 async 方法，须经 run_coroutine_threadsafe
             # 调度回事件循环（与账号切换的 _push_switch_log 同理）。
@@ -1247,7 +1258,7 @@ class AutoProxyTask(AutoProxyWorker):
                         f"{AUTOPLAY_ARG} 静默启动未出现游戏窗口（超时），"
                         "请人工确认启动器状态"
                     )
-            wait_time = max(int(self.script_config.Game.WaitTime), 0)
+            wait_time = max(int(self.script_config.game_options.wait_time), 0)
             await self._push_dispatch_log(
                 f"游戏窗口已出现，正在等待游戏完成启动（最多 {wait_time or 60}s）..."
                 if window_ready
@@ -1259,7 +1270,7 @@ class AutoProxyTask(AutoProxyWorker):
             await self._push_dispatch_log("游戏启动完成")
             return
 
-        if self.game_manager is not None and game_type == "URL":
+        if self.game_manager is not None and game_type == "url":
             await self._push_dispatch_log("正在通过 URL 协议启动游戏...")
             game_url = str(self.game_url or "").strip()
             game_process_name = str(self.game_process_name or "").strip()
@@ -1281,7 +1292,7 @@ class AutoProxyTask(AutoProxyWorker):
             )
             await wait_process_window_ready(
                 ProcessInfo(name=game_process_name),
-                max(int(self.script_config.Game.WaitTime), 0),
+                max(int(self.script_config.game_options.wait_time), 0),
             )
             await self._push_dispatch_log("游戏启动指令已发送")
             return
@@ -1305,7 +1316,7 @@ class AutoProxyTask(AutoProxyWorker):
     async def _note_launch_arguments_skipped(self) -> None:
         """游戏已在运行时不会重复启动，配了启动参数的用户要知道这轮没生效。"""
 
-        arguments = str(self.script_config.Game.Arguments or "").strip()
+        arguments = str(self.script_config.game_options.arguments or "").strip()
         if arguments:
             message = f"检测到游戏已在运行，本轮不会应用启动参数（{arguments}）"
             logger.info(message)
@@ -1350,7 +1361,7 @@ class AutoProxyTask(AutoProxyWorker):
 
     @property
     def run_timeout_seconds(self) -> float:
-        return self.script_config.Run.HardTimeLimit * 60
+        return self.script_config.run.hard_time_limit * 60
 
     async def send_notice(self, *, level: str, message: str) -> None:
         await Publisher.send(
@@ -1498,7 +1509,7 @@ class AutoProxyTask(AutoProxyWorker):
         # 任务前脚本每账号一次，先于全部重试；后置脚本由收尾阶段成对执行
         await self.run_user_scripts_before()
 
-        run_limit = int(self.script_config.Run.RunTimesLimit)
+        run_limit = int(self.script_config.run.run_times_limit)
         for i in range(run_limit):
             if self.run_complete:
                 break
@@ -1517,8 +1528,8 @@ class AutoProxyTask(AutoProxyWorker):
 
             # 总开关开启且勾选「任务前启动」时由 MAS 拉起游戏
             if (
-                self.script_config.Game.Enabled
-                and self.script_config.Game.LaunchBeforeTask
+                self.script_config.game_options.enabled
+                and self.script_config.game_options.launch_before_task
                 and (self.game_manager is not None)
             ):
                 try:
@@ -1564,12 +1575,12 @@ class AutoProxyTask(AutoProxyWorker):
                 break
 
             # 游戏启动成功后、下发脚本配置前，按「运行前强制切换账号」开关切号。
-            # 开关在游戏配置区，依赖 Game.Enabled 且需开启「任务前启动游戏」（否则游戏非
+            # 开关在游戏配置区，依赖 Game.enabled 且需开启「任务前启动游戏」（否则游戏非
             # MAS 拉起、无窗口可切）；用户未填写手机号时跳过不切换。
             if (
-                self.script_config.Game.AccountSwitch
-                and self.script_config.Game.Enabled
-                and self.script_config.Game.LaunchBeforeTask
+                self.script_config.game_options.account_switch
+                and self.script_config.game_options.enabled
+                and self.script_config.game_options.launch_before_task
                 and (self.game_manager is not None)
             ):
                 account_id = (self.cur_user_config.info.id or "").strip()
@@ -1696,9 +1707,12 @@ class AutoProxyTask(AutoProxyWorker):
                 await self.script_info.set_log(
                     "检测到 OK-NTE 已完成任务\n正在等待相关进程结束"
                 )
-                # 对齐 MaaEnd：成功时先只结束 OK-NTE；是否关游戏由 Game.CloseOnFinish 在 final_task 决定
+                # 对齐 MaaEnd：成功时先只结束 OK-NTE；是否关游戏由 Game.close_on_finish 在 final_task 决定
                 await self._kill_oknte_process()
-                if self.script_config.Script.UpdateConfigMode in ("Success", "Always"):
+                if self.script_config.script.update_config_mode in (
+                    "Success",
+                    "Always",
+                ):
                     await self.update_config()
                 await asyncio.sleep(3)
                 break
@@ -1731,7 +1745,7 @@ class AutoProxyTask(AutoProxyWorker):
                 )
             except Exception:
                 pass
-            if self.script_config.Script.UpdateConfigMode in ("Failure", "Always"):
+            if self.script_config.script.update_config_mode in ("Failure", "Always"):
                 await self.update_config()
             if self._stop_daily_retry:
                 break
@@ -1742,16 +1756,16 @@ class AutoProxyTask(AutoProxyWorker):
                 await asyncio.sleep(10)
 
     def _game_management_enabled(self) -> bool:
-        return bool(self.script_config.Game.Enabled)
+        return bool(self.script_config.game_options.enabled)
 
     def _mas_should_close_game_after_success(self) -> bool:
-        return bool(self.script_config.Game.CloseOnFinish)
+        return bool(self.script_config.game_options.close_on_finish)
 
     def _mas_should_close_game_on_retry(self) -> bool:
         """独立关闭开启，或由 MAS 启动游戏需要重试时结束游戏。"""
-        return bool(self.script_config.Game.CloseOnFinish) or (
+        return bool(self.script_config.game_options.close_on_finish) or (
             self._game_management_enabled()
-            and bool(self.script_config.Game.LaunchBeforeTask)
+            and bool(self.script_config.game_options.launch_before_task)
         )
 
     def _resolve_log_file_path(self) -> Path:
@@ -1779,7 +1793,7 @@ class AutoProxyTask(AutoProxyWorker):
     async def check_log(self, log_content: list[str], latest_time: datetime) -> None:
         """与 MaaEnd 类似：内置致命片段优先，再读配置补充；成功；进程结束；超时；否则为运行中。
 
-        `Script.ErrorLog` / `SuccessLog` 仅在 AutoProxy.prepare → 本回调中使用，全仓无第二处运行时判据，
+        `Script.error_log` / `SuccessLog` 仅在 AutoProxy.prepare → 本回调中使用，全仓无第二处运行时判据，
         避免「配置一套、代码另一套」的分裂；内置项保证未改配置时也有基线行为。
         """
         self._stop_daily_retry = False
@@ -1822,7 +1836,7 @@ class AutoProxyTask(AutoProxyWorker):
             user_item_status = "异常"
         elif self.is_log_stalled(
             latest_time,
-            minutes=self.script_config.Run.RunTimeLimit,
+            minutes=self.script_config.run.run_time_limit,
             has_content=bool(log_content),
         ):
             log_status, key = "OK-NTE 运行超时", "log_timeout"
@@ -1847,7 +1861,7 @@ class AutoProxyTask(AutoProxyWorker):
             and self._replay.started
             and not (self.run_complete or self.maintenance_skipped)
             and not self._was_stopped_manually()
-            and self.script_config.Run.failure_replay_enabled
+            and self.script_config.run.failure_replay_enabled
         )
 
     async def finish(self):
@@ -1978,22 +1992,22 @@ class AutoProxyTask(AutoProxyWorker):
             return
         self.user_run_result_persisted = True
 
-        self.cur_user_config.Data.LastTaskIndex = getattr(self, "task_index", 0)
+        self.cur_user_config.data.last_task_index = getattr(self, "task_index", 0)
         await self.cur_user_config.commit()
         if self.run_complete:
             if (
-                self.cur_user_config.Data.ProxyTimes == 0
+                self.cur_user_config.data.proxy_times == 0
                 and self.cur_user_config.info.remained_day != -1
             ):
                 self.cur_user_config.info.remained_day = (
                     self.cur_user_config.info.remained_day - 1
                 )
                 await self.cur_user_config.commit()
-            self.cur_user_config.Data.ProxyTimes = (
-                self.cur_user_config.Data.ProxyTimes + 1
+            self.cur_user_config.data.proxy_times = (
+                self.cur_user_config.data.proxy_times + 1
             )
             await self.cur_user_config.commit()
-            self.cur_user_config.Data.LastProxyStatus = "成功"
+            self.cur_user_config.data.last_proxy_status = "成功"
             await self.cur_user_config.commit()
             if self.cur_user_item.status != "异常":
                 await self.cur_user_item.set_state(status="完成")
@@ -2001,7 +2015,7 @@ class AutoProxyTask(AutoProxyWorker):
         else:
             maintenance_skipped = self.maintenance_skipped
             # 维护跳过不是失败：保留「跳过」状态并记录维护结果。
-            self.cur_user_config.Data.LastProxyStatus = (
+            self.cur_user_config.data.last_proxy_status = (
                 "维护中" if maintenance_skipped else "失败"
             )
             await self.cur_user_config.commit()
@@ -2068,7 +2082,10 @@ class AutoProxyTask(AutoProxyWorker):
                     logger.warning(f"未能完整清理 OK-NTE 进程，将复核退出状态: {exe}")
             except Exception as e:
                 logger.opt(exception=True).warning(f"中止 OK-NTE 进程失败: {exe} ({e})")
-        if self.script_config.Game.Enabled and self.script_config.Game.Type == "Client":
+        if (
+            self.script_config.game_options.enabled
+            and self.script_config.game_options.type == "Client"
+        ):
             await self._kill_launcher_process(use_script_fallback=False)
 
         return await self.oknte_process_manager.confirm_stopped()
@@ -2091,7 +2108,7 @@ class AutoProxyTask(AutoProxyWorker):
 
     async def _kill_game_process(self) -> None:
         """结束游戏：不依赖 LaunchBeforeTask（可自行开游戏，由 CloseOnFinish/失败重试触发）"""
-        game_type = self.script_config.Game.Type
+        game_type = self.script_config.game_options.type
         if self.game_manager is not None:
             try:
                 point(self, "stop_game")
@@ -2105,7 +2122,7 @@ class AutoProxyTask(AutoProxyWorker):
             if game_type == "Client":
                 # 明确关闭游戏时也清理启动器，包括由本体启动且未开启托管的情况。
                 await self._kill_launcher_process(
-                    use_script_fallback=not self.script_config.Game.LaunchBeforeTask
+                    use_script_fallback=not self.script_config.game_options.launch_before_task
                 )
         except Exception as e:
             logger.opt(exception=True).warning(f"关闭游戏进程失败: {e}")
@@ -2137,7 +2154,7 @@ class AutoProxyTask(AutoProxyWorker):
         )
         if not (getattr(self, "exit_on_finish", False) or kill_game):
             return
-        if self.script_config.Game.Type == "Client":
+        if self.script_config.game_options.type == "Client":
             client_path = (
                 client_executable_path(self.user_config, device=self.device)
                 if self.device is not None
@@ -2149,7 +2166,9 @@ class AutoProxyTask(AutoProxyWorker):
                 else _NTE_CLIENT_PROCESS
             )
         else:
-            process_name = str(self.script_config.Game.ProcessName or "").strip()
+            process_name = str(
+                self.script_config.game_options.process_name or ""
+            ).strip()
         if not process_name:
             return
         deadline = time.monotonic() + _GAME_EXIT_WAIT_SECONDS

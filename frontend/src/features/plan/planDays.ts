@@ -39,9 +39,9 @@ function cloneConfigs(configs: PlanConfigs): PlanConfigs {
 
 /** 取某一天的覆写；槽位以星期、`ALL` 或 `DayN` 分组保存。 */
 export function planConfigs(config: PluginPanelConfig, day: string): PlanConfigs {
-  const key = config[day]?.Key
+  const key = config[day.startsWith('Day') ? 'day_' + day.slice(3) : day.toLowerCase()]?.key
   if (!isObject(key)) return {}
-  const configs = key.Configs
+  const configs = key.configs
   return isObject(configs) ? (configs as PlanConfigs) : {}
 }
 

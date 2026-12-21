@@ -24,7 +24,7 @@
 备份文件级原语见同目录 ``backup_archive``。
 
 mas 池 = MAS 账号 ConfigFile 目录副本（恒按账号分桶）。native 池 =
-ok-nte 原生配置（Folder 整目录 / File 单文件，随 ``Script.ConfigPathMode``
+ok-nte 原生配置（Folder 整目录 / File 单文件，随 ``Script.config_path_mode``
 两种取值），按物理配置根指纹分桶。
 """
 
@@ -58,7 +58,7 @@ from .runtime import runtime_dir
 def _user_guard(ctx: _utils_config_restore.RestoreContext) -> None:
     """恢复守卫：目标账号必须存在，避免把配置恢复进孤儿目录。"""
 
-    if uuid.UUID(ctx.user_id) not in ctx.script_config.UserData:
+    if uuid.UUID(ctx.user_id) not in ctx.script_config.users:
         raise ValueError("OK-NTE 账号不存在，请刷新后重试")
 
 
@@ -67,8 +67,8 @@ def _native_config_path(
 ) -> tuple[Path | None, str]:
     """原生配置路径与模式（Folder/File）；未配置路径返回 None。"""
 
-    raw = str(ctx.script_config.Script.ConfigPath or "").strip()
-    mode = str(ctx.script_config.Script.ConfigPathMode or "Folder")
+    raw = str(ctx.script_config.script.config_path or "").strip()
+    mode = str(ctx.script_config.script.config_path_mode or "Folder")
     return (Path(raw) if raw else None, mode)
 
 
@@ -103,7 +103,7 @@ def _preview_payload(
 
     if backup is None:
         raise ValueError(f"备份不存在: {ts}")
-    root_path = str(ctx.script_config.Info.RootPath or "")
+    root_path = str(ctx.script_config.info.root_path or "")
     labels = load_oknte_option_labels(root_path) if root_path else {}
     config_path, mode = _native_config_path(ctx)
     native_dir = (

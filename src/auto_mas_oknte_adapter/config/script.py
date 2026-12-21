@@ -26,10 +26,9 @@ from auto_mas_core.host.config import (
     ConfigCollection,
     ConfigGroup,
     UiVisibility,
-    Virtual,
     collection,
+    legacy,
     ui,
-    virtual_field,
 )
 from auto_mas_core.host.config_types import (
     STANDARD_BLOCKED_DIRS,
@@ -53,7 +52,7 @@ from .user import OkNteUserConfig
 def _migrate_oknte_launch_mode_default(data: dict) -> tuple[dict, bool]:
     """为存量 OK-NTE 脚本固化升级前的启动方式「启动器界面」。
 
-    ``Game.LaunchMode`` 是新增字段且类默认值定为 ``Autoplay``（静默启动）；
+    ``Game.launch_mode`` 是新增字段且类默认值定为 ``Autoplay``（静默启动）；
     升级前的存量脚本配置里没有该键，若不补值会随新默认落到 ``Autoplay``，
     而升级前「任务前启动游戏」走的只有「打开启动器界面 + 点开始游戏」这一条
     路——静默启动不驱动启动器弹窗、也不驱动游戏更新，直接改默认会让这部分
@@ -66,6 +65,8 @@ def _migrate_oknte_launch_mode_default(data: dict) -> tuple[dict, bool]:
         (迁移后的配置字典, 是否发生了注入)
     """
     normalized_data = deepcopy(data) if isinstance(data, dict) else {}
+    if "game_options" in normalized_data and "Game" not in normalized_data:
+        return normalized_data, False
     if "Game" not in normalized_data:
         normalized_data["Game"] = {}
     game = normalized_data["Game"]
@@ -138,7 +139,7 @@ class OkNteConfig(ScriptEntry):
         ClientBinding,
         ui(
             visibility=lambda entry: (
-                UiVisibility.SHOW if entry.Game.Enabled else UiVisibility.HIDE
+                UiVisibility.SHOW if entry.game_options.enabled else UiVisibility.HIDE
             )
         ),
     ] = Field(default_factory=ClientBinding)
@@ -146,95 +147,122 @@ class OkNteConfig(ScriptEntry):
     related_config: ClassVar = {}
 
     class GameFields(ConfigGroup):
-        AccountSwitch: bool = Field(
-            default_factory=lambda: False,
-            description="运行前强制切换账号（依赖游戏配置启用；用户未填手机号时不切换）",
+        account_switch: Annotated[bool, legacy(group="Game", name="AccountSwitch")] = (
+            Field(
+                default_factory=lambda: False,
+                description="运行前强制切换账号（依赖游戏配置启用；用户未填手机号时不切换）",
+            )
         )
 
-        Arguments: CliArgumentString = Field(
-            description="游戏启动参数", default_factory=lambda: ""
+        arguments: Annotated[
+            CliArgumentString, legacy(group="Game", name="Arguments")
+        ] = Field(description="游戏启动参数", default_factory=lambda: "")
+
+        close_on_finish: Annotated[bool, legacy(group="Game", name="CloseOnFinish")] = (
+            Field(description="任务结束后是否关闭游戏", default_factory=lambda: True)
         )
 
-        CloseOnFinish: bool = Field(
-            description="任务结束后是否关闭游戏", default_factory=lambda: True
-        )
-
-        ClosePolicyMigrationVersion: Annotated[
-            int, Field(ge=0, le=1), ui(visibility=UiVisibility.HIDE)
+        close_policy_migration_version: Annotated[
+            int,
+            Field(ge=0, le=1),
+            ui(visibility=UiVisibility.HIDE),
+            legacy(group="Game", name="ClosePolicyMigrationVersion"),
         ] = Field(default=1, description="独立关闭游戏策略迁移版本")
 
-        Enabled: bool = Field(
+        enabled: Annotated[bool, legacy(group="Game", name="Enabled")] = Field(
             description="游戏相关功能是否启用", default_factory=lambda: False
         )
 
-        IfForceClose: bool = Field(
-            description="是否强制关闭游戏进程", default_factory=lambda: True
+        if_force_close: Annotated[bool, legacy(group="Game", name="IfForceClose")] = (
+            Field(description="是否强制关闭游戏进程", default_factory=lambda: True)
         )
 
-        LaunchBeforeTask: bool = Field(
+        launch_before_task: Annotated[
+            bool, legacy(group="Game", name="LaunchBeforeTask")
+        ] = Field(
             description="任务开始前是否由 MAS 启动游戏", default_factory=lambda: False
         )
 
-        LaunchMode: Literal["Autoplay", "LauncherUi"] = Field(
+        launch_mode: Annotated[
+            Literal["Autoplay", "LauncherUi"], legacy(group="Game", name="LaunchMode")
+        ] = Field(
             default_factory=lambda: "Autoplay",
             description="静默启动（Autoplay）= 启动器带 /autoplay 拉起，不点按钮；启动器界面启动（LauncherUi）= 打开启动器界面，由 OCR 点「开始游戏」及其弹窗/更新分支。",
         )
 
-        Path: FilePath = Field(
+        path: Annotated[FilePath, legacy(group="Game", name="Path")] = Field(
             default_factory=lambda: None,
             description="异环直启 HTGame.exe 会卡界面，此路径为启动器 exe（NTELauncher/NTEGame.exe），旧值为 HTGame.exe 时运行时自动反推同安装根下的启动器",
         )
 
-        ProcessName: str = Field(description="游戏进程名称", default_factory=lambda: "")
-
-        Type: Literal["Client", "URL"] = Field(
-            description="类型: PC端, URL协议", default_factory=lambda: "Client"
+        process_name: Annotated[str, legacy(group="Game", name="ProcessName")] = Field(
+            description="游戏进程名称", default_factory=lambda: ""
         )
 
-        URL: str = Field(description="自定义协议URL", default_factory=lambda: "")
-
-        WaitTime: Annotated[int, Field(ge=0, le=9999), none_as(0)] = Field(
-            description="游戏等待启动时间", default_factory=lambda: 60
+        type: Annotated[Literal["Client", "URL"], legacy(group="Game", name="Type")] = (
+            Field(description="类型: PC端, URL协议", default_factory=lambda: "Client")
         )
 
-    Game: GameFields = Field(default_factory=GameFields)
+        url: Annotated[str, legacy(group="Game", name="URL")] = Field(
+            description="自定义协议URL", default_factory=lambda: ""
+        )
 
-    class InfoFields(ConfigGroup):
-        Name: str = Field(
+        wait_time: Annotated[
+            int, Field(ge=0, le=9999), none_as(0), legacy(group="Game", name="WaitTime")
+        ] = Field(description="游戏等待启动时间", default_factory=lambda: 60)
+
+    game_options: GameFields = Field(default_factory=GameFields)
+
+    class InfoFields(ScriptEntry.Info):
+        name: Annotated[str, legacy(group="Info", name="Name")] = Field(
             description="托管名称", default_factory=lambda: "新 OK-NTE 托管"
         )
 
-        RootPath: FolderPath = Field(
+        root_path: Annotated[FolderPath, legacy(group="Info", name="RootPath")] = Field(
             description="脚本根目录", default_factory=lambda: None
         )
 
-    Info: InfoFields = Field(default_factory=InfoFields)
+    info: InfoFields = Field(default_factory=InfoFields)
 
     class RunFields(ConfigGroup):
-        HardTimeLimit: Annotated[int, Field(ge=1, le=9999), none_as(1)] = Field(
+        hard_time_limit: Annotated[
+            int,
+            Field(ge=1, le=9999),
+            none_as(1),
+            legacy(group="Run", name="HardTimeLimit"),
+        ] = Field(
             default_factory=lambda: 120,
             description="单账号运行总时限（分钟），包含等待和全部重试",
         )
 
-        ProxyTimesLimit: Annotated[int, Field(ge=0, le=9999), none_as(0)] = Field(
-            description="每日代理次数限制", default_factory=lambda: 0
-        )
+        proxy_times_limit: Annotated[
+            int,
+            Field(ge=0, le=9999),
+            none_as(0),
+            legacy(group="Run", name="ProxyTimesLimit"),
+        ] = Field(description="每日代理次数限制", default_factory=lambda: 0)
 
-        RunTimeLimit: Annotated[int, Field(ge=1, le=9999), none_as(1)] = Field(
-            description="日志超时限制", default_factory=lambda: 120
-        )
+        run_time_limit: Annotated[
+            int,
+            Field(ge=1, le=9999),
+            none_as(1),
+            legacy(group="Run", name="RunTimeLimit"),
+        ] = Field(description="日志超时限制", default_factory=lambda: 120)
 
-        RunTimesLimit: Annotated[int, Field(ge=1, le=9999), none_as(1)] = Field(
-            description="重试次数限制", default_factory=lambda: 1
-        )
+        run_times_limit: Annotated[
+            int,
+            Field(ge=1, le=9999),
+            none_as(1),
+            legacy(group="Run", name="RunTimesLimit"),
+        ] = Field(description="重试次数限制", default_factory=lambda: 1)
 
-        failure_replay_enabled: Annotated[bool, ui(span=8)] = Field(
-            default=False, description="OBS 失败回放"
-        )
+        failure_replay_enabled: Annotated[
+            bool, ui(span=8), legacy(group="Run", name="failure_replay_enabled")
+        ] = Field(default=False, description="OBS 失败回放")
 
-    Run: RunFields = Field(default_factory=RunFields)
+    run: RunFields = Field(default_factory=RunFields)
 
-    @ui_visibility("Run.failure_replay_enabled")
+    @ui_visibility("run.failure_replay_enabled")
     def _failure_replay_visibility(self) -> UiVisibility:
         return (
             UiVisibility.SHOW
@@ -243,106 +271,112 @@ class OkNteConfig(ScriptEntry):
         )
 
     class ScriptFields(ConfigGroup):
-        Arguments: CliArgumentListString = Field(
+        arguments: Annotated[
+            CliArgumentListString, legacy(group="Script", name="Arguments")
+        ] = Field(
             default_factory=lambda: "",
             description="OkNte 运行参数建议由账号配置（-t / -e 由账号配置 Task 决定），但仍保留高级参数入口",
         )
 
-        ConfigPath: Annotated[
+        config_path: Annotated[
             NativePath | None,
             path_policy(kind="any", blocked_dirs=STANDARD_BLOCKED_DIRS),
+            legacy(group="Script", name="ConfigPath"),
         ] = Field(description="配置文件路径", default_factory=lambda: None)
 
-        ConfigPathMode: Literal["File", "Folder"] = Field(
+        config_path_mode: Annotated[
+            Literal["File", "Folder"], legacy(group="Script", name="ConfigPathMode")
+        ] = Field(
             description="配置文件类型: 单个文件, 文件夹",
             default_factory=lambda: "Folder",
         )
 
-        ErrorLog: str = Field(
+        error_log: Annotated[str, legacy(group="Script", name="ErrorLog")] = Field(
             description="错误时日志",
             default_factory=lambda: (
                 "connected:False|Resolution Error|Timed out waiting for game process|Timed out waiting for launcher process"
             ),
         )
 
-        ErrorLogMode: Literal["Split", "Regex"] = Field(
+        error_log_mode: Annotated[
+            Literal["Split", "Regex"], legacy(group="Script", name="ErrorLogMode")
+        ] = Field(
             description="错误时日志匹配模式: 关键字子串包含, 正则表达式",
             default_factory=lambda: "Split",
         )
 
-        IfTrackProcess: bool = Field(
-            description="是否追踪脚本子进程", default_factory=lambda: True
-        )
+        if_track_process: Annotated[
+            bool, legacy(group="Script", name="IfTrackProcess")
+        ] = Field(description="是否追踪脚本子进程", default_factory=lambda: True)
 
-        LogPath: Annotated[
+        log_path: Annotated[
             NativePath | None,
             path_policy(kind="file", blocked_dirs=STANDARD_BLOCKED_DIRS),
+            legacy(group="Script", name="LogPath"),
         ] = Field(description="日志文件路径", default_factory=lambda: None)
 
-        LogPathFormat: str = Field(
-            description="日志文件名格式", default_factory=lambda: ""
-        )
+        log_path_format: Annotated[
+            str, legacy(group="Script", name="LogPathFormat")
+        ] = Field(description="日志文件名格式", default_factory=lambda: "")
 
-        LogTimeEnd: Annotated[int, Field(ge=1, le=9999), none_as(1)] = Field(
-            description="日志时间戳结束位置", default_factory=lambda: 23
-        )
+        log_time_end: Annotated[
+            int,
+            Field(ge=1, le=9999),
+            none_as(1),
+            legacy(group="Script", name="LogTimeEnd"),
+        ] = Field(description="日志时间戳结束位置", default_factory=lambda: 23)
 
-        LogTimeFormat: str = Field(
+        log_time_format: Annotated[
+            str, legacy(group="Script", name="LogTimeFormat")
+        ] = Field(
             description="日志时间戳格式", default_factory=lambda: "%Y-%m-%d %H:%M:%S,%f"
         )
 
-        LogTimeStart: Annotated[int, Field(ge=1, le=9999), none_as(1)] = Field(
-            description="日志时间戳开始位置", default_factory=lambda: 1
+        log_time_start: Annotated[
+            int,
+            Field(ge=1, le=9999),
+            none_as(1),
+            legacy(group="Script", name="LogTimeStart"),
+        ] = Field(description="日志时间戳开始位置", default_factory=lambda: 1)
+
+        script_path: Annotated[FilePath, legacy(group="Script", name="ScriptPath")] = (
+            Field(description="脚本可执行文件路径", default_factory=lambda: None)
         )
 
-        ScriptPath: FilePath = Field(
-            description="脚本可执行文件路径", default_factory=lambda: None
-        )
-
-        SuccessLog: str = Field(
+        success_log: Annotated[str, legacy(group="Script", name="SuccessLog")] = Field(
             description="成功时日志",
             default_factory=lambda: "Successfully Executed Task|任务执行完成",
         )
 
-        SuccessLogMode: Literal["Split", "Regex"] = Field(
+        success_log_mode: Annotated[
+            Literal["Split", "Regex"], legacy(group="Script", name="SuccessLogMode")
+        ] = Field(
             description="成功时日志匹配模式: 关键字子串包含, 正则表达式",
             default_factory=lambda: "Split",
         )
 
-        TrackProcessCmdline: CliArgumentString = Field(
-            description="追踪进程启动命令行参数", default_factory=lambda: ""
-        )
+        track_process_cmdline: Annotated[
+            CliArgumentString, legacy(group="Script", name="TrackProcessCmdline")
+        ] = Field(description="追踪进程启动命令行参数", default_factory=lambda: "")
 
-        TrackProcessExe: str = Field(
-            description="追踪进程文件路径", default_factory=lambda: ""
-        )
+        track_process_exe: Annotated[
+            str, legacy(group="Script", name="TrackProcessExe")
+        ] = Field(description="追踪进程文件路径", default_factory=lambda: "")
 
-        TrackProcessName: str = Field(
-            description="追踪进程名称", default_factory=lambda: ""
-        )
+        track_process_name: Annotated[
+            str, legacy(group="Script", name="TrackProcessName")
+        ] = Field(description="追踪进程名称", default_factory=lambda: "")
 
-        UpdateConfigMode: Literal["Never", "Success", "Failure", "Always"] = Field(
+        update_config_mode: Annotated[
+            Literal["Never", "Success", "Failure", "Always"],
+            legacy(group="Script", name="UpdateConfigMode"),
+        ] = Field(
             description="更新配置时机, 从不, 仅成功时, 仅失败时, 任务结束时",
             default_factory=lambda: "Always",
         )
 
-    Script: ScriptFields = Field(default_factory=ScriptFields)
+    script: ScriptFields = Field(default_factory=ScriptFields)
     users: ConfigCollection[OkNteUserConfig] = collection(OkNteUserConfig)
-
-    class Metadata(ScriptEntry.Info):
-        name: Virtual[str] = None  # pyright: ignore[reportIncompatibleVariableOverride]
-
-    info: Metadata = Field(default_factory=Metadata)  # pyright: ignore[reportIncompatibleVariableOverride]
-
-    @virtual_field("info.name")
-    def plugin_name(self) -> str:
-        """向宿主提供已有托管名称。"""
-        return self.Info.Name
-
-    @property
-    def UserData(self) -> ConfigCollection[OkNteUserConfig]:
-        """供迁入业务继续使用同一账号集合。"""
-        return self.users
 
     @classmethod
     def normalize_payload(cls, data: dict[str, Any]) -> dict[str, Any]:
