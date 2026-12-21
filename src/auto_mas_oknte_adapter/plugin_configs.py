@@ -38,6 +38,7 @@ from .config_schema import (
     DAILY_ROUTINE_ITEMS,
     PLUGIN_CONFIG_GROUP,
     SELECT_OPTIONS,
+    UNCLASSIFIED_CONFIG_GROUP,
     _translate,
     merge_oknte_config_data,
 )
@@ -72,6 +73,25 @@ _BUILTIN_NAMES = {
     *CONFIG_DISPLAY_NAMES,
     *SELECT_OPTIONS,
     *(name for names in CONFIG_GROUPS.values() for name in names),
+}
+_BUILTIN_TRIGGER_NAMES = {
+    "AutoCombatTask.json",
+    "AutoLoginTask.json",
+    "FastTravelTask.json",
+    "HeistTask.json",
+    "SkipDialogTask.json",
+    "SoundTriggerTask.json",
+}
+_BUILTIN_GROUPS: dict[str, str] = {
+    **{
+        name.casefold(): ("触发配置" if name in _BUILTIN_TRIGGER_NAMES else "任务配置")
+        for name in _BUILTIN_NAMES
+    },
+    **{
+        name.casefold(): group_name
+        for group_name, names in CONFIG_GROUPS.items()
+        for name in names
+    },
 }
 _BUILTIN_EDITABLE = {
     name.casefold(): name for names in CONFIG_GROUPS.values() for name in names
@@ -185,16 +205,24 @@ class PluginConfigCatalog:
     builtin_keys: set[str] = field(
         default_factory=lambda: {name.casefold() for name in _BUILTIN_NAMES}
     )
+    builtin_groups: dict[str, str] = field(
+        default_factory=lambda: dict(_BUILTIN_GROUPS)
+    )
     entries_by_key: dict[str, PluginConfigEntry] = field(init=False)
 
     def __post_init__(self) -> None:
-        self.entries_by_key = {entry.filename.casefold(): entry for entry in self.entries}
+        self.entries_by_key = {
+            entry.filename.casefold(): entry for entry in self.entries
+        }
 
     def get_entry(self, filename: str) -> PluginConfigEntry | None:
         return self.entries_by_key.get(filename.casefold())
 
     def is_builtin_filename(self, filename: str) -> bool:
         return filename.casefold() in self.builtin_keys
+
+    def builtin_group_of(self, filename: str) -> str | None:
+        return self.builtin_groups.get(filename.casefold())
 
     def editable_filenames(self) -> set[str]:
         names = dict(_BUILTIN_EDITABLE)
@@ -568,7 +596,9 @@ def _read_field_metadata(
         list_mode = spec.get("listMode", spec.get("list_mode"))
         if list_mode not in ("multiple", "ordered"):
             list_mode = (
-                "multiple" if widget in {"multi_selection", "multi_select"} else "ordered"
+                "multiple"
+                if widget in {"multi_selection", "multi_select"}
+                else "ordered"
             )
 
         raw_allow_dup = spec.get("allow_duplication", spec.get("allowDuplication"))
@@ -707,8 +737,8 @@ def _scan_paths(path: Path, *, limit: int) -> list[Path]:
 
 def _registry(
     runtime_root: Path, warnings: list[str]
-) -> tuple[set[str], dict[str, str]]:
-    builtin: set[str] = set()
+) -> tuple[dict[str, str], dict[str, str]]:
+    builtin_groups: dict[str, str] = {}
     known_plugins: dict[str, str] = {}
     try:
         path = _checked_descendant(runtime_root, ("src", "config.py"), file=True)
@@ -722,17 +752,21 @@ def _registry(
             values.update({key: config[key] for key in _REGISTRY_KEYS if key in config})
         values.update({key: scope[key] for key in _REGISTRY_KEYS if key in scope})
 
-        for key in ("onetime_tasks", "trigger_tasks", "custom_tabs"):
+        for key, group_name in (
+            ("onetime_tasks", "任务配置"),
+            ("trigger_tasks", "触发配置"),
+            ("custom_tabs", "常规"),
+        ):
             for raw in _entry_sequence(values.get(key)):
                 reference = _task_reference(raw)
                 filename = _filename(reference[1]) if reference is not None else None
                 if filename is not None:
-                    builtin.add(filename.casefold())
+                    builtin_groups[filename.casefold()] = group_name
 
         for raw in _entry_sequence(values.get("global_configs")):
             filename = _filename(raw.name if isinstance(raw, _ConfigCall) else raw)
             if filename is not None:
-                builtin.add(filename.casefold())
+                builtin_groups[filename.casefold()] = "全局配置"
 
         for raw in _entry_sequence(values.get("plugin_repositories")):
             if isinstance(raw, dict):
@@ -752,12 +786,12 @@ def _registry(
             if key:
                 known_plugins[key.casefold()] = name or key
     except FileNotFoundError:
-        return builtin, known_plugins
+        return builtin_groups, known_plugins
     except (OSError, ValueError, SyntaxError, RecursionError, LookupError) as error:
         warnings.append(
             f"无法静态读取 OK-NTE 内置配置声明 {runtime_root / 'src' / 'config.py'}：{error}"
         )
-    return builtin, known_plugins
+    return builtin_groups, known_plugins
 
 
 _MAX_BASE_FILES = 8
@@ -768,7 +802,11 @@ def _imported_symbols(tree: ast.Module) -> dict[str, tuple[str, str]]:
     """收集顶层 `from module import Symbol [as Alias]` 映射，仅用于受限基类常量解析。"""
     imports: dict[str, tuple[str, str]] = {}
     for statement in tree.body:
-        if isinstance(statement, ast.ImportFrom) and statement.level == 0 and statement.module:
+        if (
+            isinstance(statement, ast.ImportFrom)
+            and statement.level == 0
+            and statement.module
+        ):
             for alias in statement.names:
                 if alias.name == "*":
                     continue
@@ -1057,7 +1095,9 @@ def _read_plugin(
         plugin.warnings.append(warning)
         for class_name in sorted(classes):
             entries.append(
-                _fallback_entry(class_name, plugin=plugin, status=status, warning=warning)
+                _fallback_entry(
+                    class_name, plugin=plugin, status=status, warning=warning
+                )
             )
 
     sources: dict[tuple[str, ...], set[str]] = {}
@@ -1183,6 +1223,7 @@ def discover_plugin_configs(
     """从插件声明和现有 JSON 文件名建立配置目录。"""
     warnings: list[str] = []
     builtin_keys = {name.casefold() for name in _BUILTIN_NAMES}
+    builtin_groups = dict(_BUILTIN_GROUPS)
     claims: dict[str, dict[str, PluginConfigEntry]] = {}
     plugins: dict[str, PluginInfo] = {}
     excluded_tabs: set[str] = set()
@@ -1192,8 +1233,9 @@ def discover_plugin_configs(
     incomplete = runtime_root is None
 
     if runtime_root is not None:
-        dynamic_builtin, known_plugins = _registry(runtime_root, warnings)
-        builtin_keys.update(dynamic_builtin)
+        dynamic_builtin_groups, known_plugins = _registry(runtime_root, warnings)
+        builtin_keys.update(dynamic_builtin_groups)
+        builtin_groups.update(dynamic_builtin_groups)
         for plugin_key, label in known_plugins.items():
             routine_item_labels.setdefault(plugin_key, label)
         for source in ("ok_import", "ok_tasks"):
@@ -1281,6 +1323,7 @@ def discover_plugin_configs(
                 editable=False,
                 warnings=[warning],
                 native_present=key in native,
+                group=PLUGIN_CONFIG_GROUP if owners else UNCLASSIFIED_CONFIG_GROUP,
             )
         elif sample is not None and key not in builtin_keys:
             entries_by_key[key] = replace(
@@ -1339,6 +1382,7 @@ def discover_plugin_configs(
             status="unavailable" if unavailable else "unverified",
             editable=not unavailable,
             native_present=native_present,
+            group=UNCLASSIFIED_CONFIG_GROUP,
         )
 
     return PluginConfigCatalog(
@@ -1349,6 +1393,7 @@ def discover_plugin_configs(
         routine_item_labels=routine_item_labels,
         warnings=warnings,
         builtin_keys=builtin_keys | excluded_tabs,
+        builtin_groups=builtin_groups,
     )
 
 

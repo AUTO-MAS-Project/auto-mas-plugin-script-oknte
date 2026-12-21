@@ -196,9 +196,7 @@ class OkNteProcessManager(ProcessManager):
                 )
                 if matched_index is None:
                     continue
-                candidates.append(
-                    (matched_index, created, proc.pid, proc, executable)
-                )
+                candidates.append((matched_index, created, proc.pid, proc, executable))
             if not candidates:
                 return None
             _, created, _, proc, executable = min(candidates)
