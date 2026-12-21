@@ -72,15 +72,15 @@ class OkNteProcessManager(ProcessManager):
     def __init__(self, config: OkNteConfig):
         super().__init__(reseek_target=True)
         self.config = config
-        self.root = config.Info.RootPath
+        self.root = config.info.root_path
         if self.root is None:
             raise ValueError("RootPath未配置，请检查路径设置")
         self._automatic_target_info: ProcessInfo | None = None
 
     def _custom_target(self) -> ProcessInfo | None:
-        name = str(self.config.Script.TrackProcessName or "").strip()
-        exe = str(self.config.Script.TrackProcessExe or "").strip()
-        cmdline = str(self.config.Script.TrackProcessCmdline or "").strip()
+        name = str(self.config.script.track_process_name or "").strip()
+        exe = str(self.config.script.track_process_exe or "").strip()
+        cmdline = str(self.config.script.track_process_cmdline or "").strip()
         defaults = runtime_executables(self.root)
         if (
             (not name or name in {"pythonw.exe", "ok-nte.exe"})
@@ -103,7 +103,7 @@ class OkNteProcessManager(ProcessManager):
         on_log: Callable[[str], Awaitable[None]] | None = None,
     ) -> None:
         """启动上游入口，按自定义条件或实际本体接管生命周期。"""
-        track = require_runtime or self.config.Script.IfTrackProcess
+        track = require_runtime or self.config.script.if_track_process
         custom = self._custom_target() if track and use_custom_target else None
         launcher = (
             _same_path(Path(program), self.root / "ok-nte.exe")
@@ -238,11 +238,11 @@ class OkNteProcessManager(ProcessManager):
         return True
 
     def cleanup_executables(self) -> list[Path]:
-        script_path = self.config.Script.ScriptPath
+        script_path = self.config.script.script_path
         if script_path is None:
             raise ValueError("ScriptPath未配置，请检查路径设置")
         raw_paths = [script_path, *runtime_executables(self.root)]
-        track_exe = str(self.config.Script.TrackProcessExe or "").strip()
+        track_exe = str(self.config.script.track_process_exe or "").strip()
         if track_exe:
             raw_paths.append(Path(track_exe))
         expanded: list[Path] = []

@@ -16,7 +16,7 @@
 #   You should have received a copy of the GNU Affero General Public License
 #   along with AUTO-MAS. If not, see <https://www.gnu.org/licenses/>.
 
-"""OK-NTE（异环）经启动器拉起游戏，按 Game.LaunchMode 分两条路径。
+"""OK-NTE（异环）经启动器拉起游戏，按 Game.launch_mode 分两条路径。
 
 异环客户端直接运行 HTGame.exe 会卡界面，必须经启动器启动。两种启动方式
 都经由启动器，区别只在是否操作启动器界面：
@@ -79,7 +79,7 @@ _SHELL_EXES = {shell.casefold() for shell, _, _ in LAUNCHER_PROFILES}
 _WINDOW_EXES = {name.casefold() for name in LAUNCHER_EXES}
 KNOWN_LAUNCHER_EXES = _SHELL_EXES | _WINDOW_EXES
 
-# 静默启动（Game.LaunchMode == "Autoplay"）用的启动器参数：带 /autoplay 时启动器
+# 静默启动（Game.launch_mode == "Autoplay"）用的启动器参数：带 /autoplay 时启动器
 # 自行拉起游戏并完成登录，无需点击「开始游戏」，也就无需 OCR 交互
 AUTOPLAY_ARG = "/autoplay"
 # 静默启动后等游戏窗口出现的上限（本机实测 36-40s 出窗，留足余量）

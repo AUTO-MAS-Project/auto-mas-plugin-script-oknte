@@ -77,7 +77,7 @@ async def test_log_stalls_only_after_timeout_boundary(stall_proxy, log_clock):
     latest_time = datetime.now().astimezone()
     proxy.cur_user_log = await user.add_log_record(latest_time, LogRecord())
     lines = ["普通日志\n"]
-    limit = proxy.script_config.Run.RunTimeLimit * 60
+    limit = proxy.script_config.run.run_time_limit * 60
 
     for elapsed in (0, limit - 1, limit):
         log_clock.return_value = 100.0 + elapsed
@@ -99,7 +99,7 @@ async def test_log_progress_restarts_stall_timer(stall_proxy, log_clock):
     proxy.cur_user_log = await proxy.cur_user_item.add_log_record(
         latest_time, LogRecord()
     )
-    limit = proxy.script_config.Run.RunTimeLimit * 60
+    limit = proxy.script_config.run.run_time_limit * 60
 
     await proxy.check_log(["普通日志\n"], latest_time)
     log_clock.return_value += limit - 1
@@ -120,7 +120,7 @@ async def test_process_exit_takes_priority_over_log_stall(stall_proxy, log_clock
     lines = ["普通日志\n"]
     await proxy.check_log(lines, latest_time)
 
-    log_clock.return_value += proxy.script_config.Run.RunTimeLimit * 60 + 1
+    log_clock.return_value += proxy.script_config.run.run_time_limit * 60 + 1
     proxy.oknte_process_manager.is_running.return_value = False
     await proxy.check_log(lines, latest_time)
 
@@ -136,7 +136,7 @@ async def test_retry_resets_log_stall_and_keeps_terminal_signal(
     proxy = attempt_proxy
     latest_time = datetime.now().astimezone()
     lines = ["普通日志\n"]
-    limit = proxy.script_config.Run.RunTimeLimit * 60
+    limit = proxy.script_config.run.run_time_limit * 60
     second_started = asyncio.Event()
 
     async def first_attempt(*args):
@@ -184,9 +184,9 @@ async def test_first_empty_callback_uses_monitor_start_time(
     attempt_proxy, log_clock, monkeypatch, first_offset, receive_progress
 ):
     proxy = attempt_proxy
-    proxy.script_config.Run.RunTimesLimit = 1
+    proxy.script_config.run.run_times_limit = 1
     await proxy.script_config.commit()
-    limit = proxy.script_config.Run.RunTimeLimit * 60
+    limit = proxy.script_config.run.run_time_limit * 60
     started = asyncio.Event()
 
     async def start_monitor(*args):

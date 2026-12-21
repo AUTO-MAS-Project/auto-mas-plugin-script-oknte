@@ -49,7 +49,7 @@ let unmounted = false
 let activePersist: Promise<boolean> | null = null
 let persistFailed = false
 const planMode = computed(() =>
-  JSON.stringify([config.value.Info?.Mode, config.value.Info?.RotateDays])
+  JSON.stringify([config.value.info?.mode, config.value.info?.rotate_days])
 )
 const loadedMode = ref('')
 /** 空字符串表示周总览表；否则为正在详编的日期槽位。 */

@@ -61,11 +61,9 @@ async def test_residual_script_blocks_account_handoff_and_config_restore(
             },
         )
     )
-    first_id = config.UserData.add(OkNteUserConfig, payload={"Info": {"Name": "first"}})
-    second_id = config.UserData.add(
-        OkNteUserConfig, payload={"Info": {"Name": "second"}}
-    )
-    await config.UserData.commit()
+    first_id = config.users.add(OkNteUserConfig, payload={"Info": {"Name": "first"}})
+    second_id = config.users.add(OkNteUserConfig, payload={"Info": {"Name": "second"}})
+    await config.users.commit()
     monkeypatch.setattr(Config, "ScriptConfig", {uuid.UUID(script_id): config})
     _root, script, _user = await create_runtime_tree(
         script_id=script_id, user_id=str(first_id)

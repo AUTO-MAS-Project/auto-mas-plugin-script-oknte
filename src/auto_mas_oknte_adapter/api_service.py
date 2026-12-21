@@ -113,7 +113,7 @@ def preview_task_argument(script_id: str, task_index: int) -> str:
     from .tools.arguments import task_argument
 
     _, script_config = _oknte_script_config(script_id)
-    root_path = script_config.Info.RootPath
+    root_path = script_config.info.root_path
     if root_path is None:
         raise ValueError("请设置 OK-NTE 脚本路径")
     return task_argument(root_path, task_index)
@@ -124,7 +124,7 @@ def _oknte_mas_config_context(
 ) -> tuple[RuntimeOkNteConfig, Path, PluginConfigCatalog, ConfigSyncResult]:
     script_uid, script_config = _oknte_script_config(script_id)
     user_uid = uuid.UUID(user_id)
-    if user_uid not in script_config.UserData:
+    if user_uid not in script_config.users:
         raise ValueError("OK-NTE 账号不存在，请刷新后重试")
     if script_config.is_locked:
         raise ValueError("OK-NTE 正在运行，请结束任务后编辑")
@@ -285,12 +285,12 @@ def list_configs_with_warnings(
         script_id, user_id
     )
 
-    root_path = script_config.Info.RootPath
+    root_path = script_config.info.root_path
     option_labels = load_oknte_option_labels(root_path) if root_path else {}
 
     configs_info = get_all_config_info(catalog)
-    if script_config.Script.ConfigPathMode == "File":
-        config_path = script_config.Script.ConfigPath
+    if script_config.script.config_path_mode == "File":
+        config_path = script_config.script.config_path
         if config_path is None:
             raise ValueError("ConfigPath未配置，请检查路径设置")
         filename = config_path.name
@@ -470,10 +470,10 @@ def save_configs(script_id: str, user_id: str, *, configs: dict) -> list[str]:
     }
     unsafe_keys = {name.casefold() for name in sync_result.unsafe_files}
 
-    file_mode = script_config.Script.ConfigPathMode == "File"
+    file_mode = script_config.script.config_path_mode == "File"
     allowed_file_key: str | None = None
     if file_mode:
-        config_path = script_config.Script.ConfigPath
+        config_path = script_config.script.config_path
         if config_path is None:
             raise ValueError("ConfigPath未配置，请检查路径设置")
         allowed_file_key = config_path.name.casefold()
@@ -576,7 +576,7 @@ def _select_reference_script(plan_uid: uuid.UUID) -> RuntimeOkNteConfig | None:
             Config.ScriptConfig.items(), key=lambda pair: str(pair[0])
         )
         if isinstance(script, RuntimeOkNteConfig)
-        and any(user.info.plan_mode == plan_uid for _, user in script.UserData.items())
+        and any(user.info.plan_mode == plan_uid for _, user in script.users.items())
     ]
     return candidates[0] if candidates else None
 
@@ -598,21 +598,21 @@ def plan_slot_detail(
     if group != day:
         raise ValueError("无效的计划日期")
 
-    key = getattr(plan, group).Key
+    key = getattr(plan, plan.slot_field(group)).key
     reference = _select_reference_script(plan.uid)
     labels: dict[str, str] = {}
     routine_labels: dict[str, str] | None = None
     warnings: list[str] = []
-    if reference is not None and reference.Info.RootPath:
-        labels = load_oknte_option_labels(reference.Info.RootPath)
-        ref_cfg_path = reference.Script.ConfigPath
+    if reference is not None and reference.info.root_path:
+        labels = load_oknte_option_labels(reference.info.root_path)
+        ref_cfg_path = reference.script.config_path
         ref_native_dir = (
             ref_cfg_path.parent
-            if ref_cfg_path is not None and reference.Script.ConfigPathMode == "File"
+            if ref_cfg_path is not None and reference.script.config_path_mode == "File"
             else ref_cfg_path
         )
         ref_catalog = discover_plugin_configs(
-            runtime_root=runtime_dir(reference.Info.RootPath),
+            runtime_root=runtime_dir(reference.info.root_path),
             native_config_dir=ref_native_dir,
         )
         routine_labels = ref_catalog.routine_item_labels
@@ -625,17 +625,17 @@ def plan_slot_detail(
             continue
         source = deepcopy(DEFAULT_CONFIG_DATA.get(name, {}))
         if reference is not None:
-            config_path = reference.Script.ConfigPath
+            config_path = reference.script.config_path
             if config_path is None:
                 raise ValueError("绑定托管未配置脚本配置路径")
             target = (
                 config_path / name
-                if reference.Script.ConfigPathMode == "Folder"
+                if reference.script.config_path_mode == "Folder"
                 else config_path
             )
             if target.name.casefold() == name.casefold() and target.is_file():
                 source = read_oknte_json_object(target)
-        overrides = deepcopy(key.Configs.get(name, {}))
+        overrides = deepcopy(key.configs.get(name, {}))
         merged = merge_oknte_config_data(source, overrides)
         files.append(
             {
@@ -672,21 +672,19 @@ def plan_configs(
     )
     if group != day:
         raise ValueError("无效的计划日期")
-    key = getattr(plan, group).Key
+    key = getattr(plan, plan.slot_field(group)).key
     if configs is not None:
         return group, {
-            "Configs": configs
+            "configs": configs
             if replace
-            else merge_oknte_config_data(key.Configs, configs)
+            else merge_oknte_config_data(key.configs, configs)
         }
     reference = next(
         (
             script
             for _, script in Config.ScriptConfig.items()
             if isinstance(script, RuntimeOkNteConfig)
-            and any(
-                user.info.plan_mode == plan.uid for _, user in script.UserData.items()
-            )
+            and any(user.info.plan_mode == plan.uid for _, user in script.users.items())
         ),
         None,
     )
@@ -694,20 +692,20 @@ def plan_configs(
     routine_labels: dict[str, str] | None = None
     if reference is not None:
         labels = (
-            load_oknte_option_labels(reference.Info.RootPath)
-            if reference.Info.RootPath
+            load_oknte_option_labels(reference.info.root_path)
+            if reference.info.root_path
             else {}
         )
-        if reference.Info.RootPath:
-            ref_cfg_path = reference.Script.ConfigPath
+        if reference.info.root_path:
+            ref_cfg_path = reference.script.config_path
             ref_native_dir = (
                 ref_cfg_path.parent
                 if ref_cfg_path is not None
-                and reference.Script.ConfigPathMode == "File"
+                and reference.script.config_path_mode == "File"
                 else ref_cfg_path
             )
             ref_catalog = discover_plugin_configs(
-                runtime_root=runtime_dir(reference.Info.RootPath),
+                runtime_root=runtime_dir(reference.info.root_path),
                 native_config_dir=ref_native_dir,
             )
             routine_labels = ref_catalog.routine_item_labels
@@ -719,12 +717,12 @@ def plan_configs(
             continue
         source = DEFAULT_CONFIG_DATA.get(name, {})
         if reference is not None:
-            config_path = reference.Script.ConfigPath
+            config_path = reference.script.config_path
             if config_path is None:
                 raise ValueError("绑定托管未配置脚本配置路径")
             target = (
                 config_path / name
-                if reference.Script.ConfigPathMode == "Folder"
+                if reference.script.config_path_mode == "Folder"
                 else config_path
             )
             if target.name.casefold() == name.casefold() and target.is_file():
@@ -736,10 +734,10 @@ def plan_configs(
                     name, source, labels, extra_routine_labels=routine_labels
                 ),
                 "currentData": merge_oknte_config_data(
-                    source, key.Configs.get(name, {})
+                    source, key.configs.get(name, {})
                 ),
                 "parseError": False,
-                "overrides": key.Configs.get(info["filename"], {}),
+                "overrides": key.configs.get(info["filename"], {}),
             }
         )
     return result

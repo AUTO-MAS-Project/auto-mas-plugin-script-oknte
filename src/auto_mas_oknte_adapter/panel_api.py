@@ -120,21 +120,21 @@ async def update_script_root(script: ScriptPanel, body: RootPathPatch):
     try:
         derived = oknte_api.resolve_root_layout(Path(body.rootPath))
         validated_info = OkNteConfig.InfoFields.model_validate(
-            {"RootPath": derived["rootPath"]}
+            {"root_path": derived["rootPath"]}
         )
         validated_script = OkNteConfig.ScriptFields.model_validate(
             {
-                "ScriptPath": derived["scriptPath"],
-                "ConfigPath": derived["configPath"],
-                "LogPath": derived["logPath"],
-                "ConfigPathMode": derived["configPathMode"],
+                "script_path": derived["scriptPath"],
+                "config_path": derived["configPath"],
+                "log_path": derived["logPath"],
+                "config_path_mode": derived["configPathMode"],
             }
         )
         if (
-            validated_info.RootPath is None
-            or validated_script.ScriptPath is None
-            or validated_script.ConfigPath is None
-            or validated_script.LogPath is None
+            validated_info.root_path is None
+            or validated_script.script_path is None
+            or validated_script.config_path is None
+            or validated_script.log_path is None
         ):
             raise ValueError(
                 "所选根目录或派生路径受安全路径策略限制，不能与 AUTO-MAS 目录重叠"
@@ -142,23 +142,23 @@ async def update_script_root(script: ScriptPanel, body: RootPathPatch):
         await Config.update_script(
             str(script.uid),
             {
-                "Info": {"RootPath": str(validated_info.RootPath)},
-                "Script": {
-                    "ScriptPath": str(validated_script.ScriptPath),
-                    "ConfigPath": str(validated_script.ConfigPath),
-                    "LogPath": str(validated_script.LogPath),
-                    "ConfigPathMode": validated_script.ConfigPathMode,
+                "info": {"root_path": str(validated_info.root_path)},
+                "script": {
+                    "script_path": str(validated_script.script_path),
+                    "config_path": str(validated_script.config_path),
+                    "log_path": str(validated_script.log_path),
+                    "config_path_mode": validated_script.config_path_mode,
                 },
             },
         )
     except (OSError, ValueError, DeletedNodeError) as exc:
         raise _error(422, str(exc)) from exc
     return {
-        "rootPath": str(script.Info.RootPath),
-        "scriptPath": str(script.Script.ScriptPath),
-        "configPath": str(script.Script.ConfigPath),
-        "logPath": str(script.Script.LogPath),
-        "configPathMode": script.Script.ConfigPathMode,
+        "rootPath": str(script.info.root_path),
+        "scriptPath": str(script.script.script_path),
+        "configPath": str(script.script.config_path),
+        "logPath": str(script.script.log_path),
+        "configPathMode": script.script.config_path_mode,
     }
 
 
@@ -202,7 +202,7 @@ async def list_user_configs(ctx: UserPanel):
 async def list_user_plans(_ctx: UserPanel):
     """账号页计划选择器：只列出本插件的计划表，标签取计划表名称。"""
     return [
-        {"value": str(uid), "label": plan.Info.Name}
+        {"value": str(uid), "label": plan.info.name}
         for uid, plan in Config.PlanConfig.items()
         if isinstance(plan, OkNtePlanConfig)
     ]
@@ -228,8 +228,8 @@ async def save_user_configs(ctx: UserPanel, body: ConfigBatchPut):
 
 @router.get("/editor/plan/{plan_id}")
 async def get_plan_overview(plan: PlanPanel):
-    mode = plan.Info.Mode
-    rotate_days = plan.Info.RotateDays
+    mode = plan.info.mode
+    rotate_days = plan.info.rotate_days
     if mode == "ALL":
         slots = ["ALL"]
     elif mode == "Weekly":
@@ -272,9 +272,11 @@ async def put_plan_slot(plan: PlanPanel, day: str, body: ConfigBatchPut):
         group, key = oknte_api.plan_configs(
             str(plan.uid), day, body.configs, replace=True
         )
-        await Config.update_plan(str(plan.uid), {group: {"Key": key}})
+        await Config.update_plan(
+            str(plan.uid), {OkNtePlanConfig.slot_field(group): {"key": key}}
+        )
     except ValueError as exc:
         raise _error(422, str(exc)) from exc
     except (KeyError, OSError) as exc:
         raise _error(500, str(exc)) from exc
-    return {"day": group, "configs": key["Configs"]}
+    return {"day": group, "configs": key["configs"]}

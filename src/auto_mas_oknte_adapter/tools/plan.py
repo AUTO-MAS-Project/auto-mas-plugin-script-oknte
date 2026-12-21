@@ -27,7 +27,7 @@ def _resolve_plan_target(config_dir: Path, name: str) -> Path:
 
 def apply_plan(config_dir: Path, key: OkNtePlanKey) -> None:
     now = datetime.now().astimezone()
-    for name, patch in key.Configs.items():
+    for name, patch in key.configs.items():
         if Path(name).name != name or not name.casefold().endswith(".json"):
             raise ValueError("计划配置文件名无效")
         target = _resolve_plan_target(config_dir, name)

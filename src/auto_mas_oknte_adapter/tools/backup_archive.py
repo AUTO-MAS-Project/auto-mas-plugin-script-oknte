@@ -119,17 +119,17 @@ def quick_config_dir(script_id: str, user_id: str) -> Path:
 
 def _resolve_script_native_dir(script_config) -> tuple[Path | None, str | None]:
     """解析脚本配置的原生目录及单文件模式文件名。"""
-    raw_path = str(script_config.Script.ConfigPath or "").strip()
+    raw_path = str(script_config.script.config_path or "").strip()
     if not raw_path:
         return None, None
     config_path = Path(raw_path)
-    if script_config.Script.ConfigPathMode == "File":
+    if script_config.script.config_path_mode == "File":
         return config_path.parent, config_path.name
     return config_path, None
 
 
 def _resolve_runtime_root(script_config) -> Path | None:
-    raw_root = str(script_config.Info.RootPath or "").strip()
+    raw_root = str(script_config.info.root_path or "").strip()
     if not raw_root:
         return None
     return runtime_dir(Path(raw_root))
@@ -152,7 +152,7 @@ def ensure_quick_config_dir_with_sync(
         if not source.is_dir() or not any(source.iterdir()):
             source = mas_config_dir(script_id, "Default")
         if not source.is_dir() or not any(source.iterdir()):
-            raw_path = str(script_config.Script.ConfigPath or "").strip()
+            raw_path = str(script_config.script.config_path or "").strip()
             if not raw_path:
                 raise ValueError("请先设置 OK-NTE 配置路径")
             source = Path(raw_path)
@@ -182,7 +182,7 @@ def ensure_quick_config_dir_with_sync(
         )
     )
 
-    if script_config.Script.ConfigPathMode == "Folder":
+    if script_config.script.config_path_mode == "Folder":
         with suppress(Exception):
             ensure_oknte_daily_routine_configs(target)
         sync_result = sync_quick_config(
@@ -228,7 +228,7 @@ def collect_config_files(config_path: Path, mode: str) -> dict[str, Path] | None
     """收集当前原生配置文件集；配置不存在（或目录为空）返回 ``None``。
 
     ``mode`` 为 ``Folder`` 时整目录收集，``File`` 时单文件（相对键为文件名），
-    与 ``Script.ConfigPathMode`` 的两种取值对应。
+    与 ``Script.config_path_mode`` 的两种取值对应。
     """
 
     config_path = Path(config_path)

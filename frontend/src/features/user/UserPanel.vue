@@ -59,7 +59,7 @@ const command = computed(() => preview.value.join(' '))
 const canRestore = computed(() => panel.hasBackupTargets?.value === true)
 
 watch(
-  [() => config.value.Task?.TaskIndex, () => config.value.Task?.ExitOnFinish],
+  [() => config.value.task?.task_index, () => config.value.task?.exit_on_finish],
   ([index, exit]) => {
     if (typeof index === 'number') taskIndex.value = index
     if (typeof exit === 'boolean') exitOnFinish.value = exit
@@ -68,7 +68,7 @@ watch(
 )
 
 watch(
-  [effectiveTaskIndex, exitOnFinish, () => Boolean(config.value.Task)],
+  [effectiveTaskIndex, exitOnFinish, () => Boolean(config.value.task)],
   ([index, exit, ready], _, onCleanup) => {
     preview.value = []
     previewError.value = ''
@@ -95,11 +95,11 @@ watch(
 
 let ownHostSaves = 0
 
-function saveTask(field: 'TaskIndex' | 'ExitOnFinish', value: number | boolean) {
+function saveTask(field: 'task_index' | 'exit_on_finish', value: number | boolean) {
   return run(async () => {
     ownHostSaves++
     try {
-      const saved = await panel.saveConfig([{ group: 'Task', field, value }], 'commit')
+      const saved = await panel.saveConfig([{ group: 'task', field, value }], 'commit')
       if (!saved.ok) throw new Error(saved.message || t('common.saveFailed'))
     } finally {
       ownHostSaves--
@@ -399,12 +399,12 @@ onMounted(() => {
       <a-row :gutter="24" align="middle">
         <a-col :xs="24" :md="12">
           <a-form-item
-            :validate-status="fieldError('Task', 'TaskIndex') ? 'error' : undefined"
-            :help="fieldError('Task', 'TaskIndex') || (planBound ? t('user.taskFromPlan') : '')"
+            :validate-status="fieldError('task', 'task_index') ? 'error' : undefined"
+            :help="fieldError('task', 'task_index') || (planBound ? t('user.taskFromPlan') : '')"
           >
             <template #label>
               <FieldLabelWithHint
-                :text="t('config.Task.TaskIndex')"
+                :text="t('config.task.task_index')"
                 :hint="t('user.taskIndexHint')"
                 variant="form"
               />
@@ -418,7 +418,7 @@ onMounted(() => {
               :options="taskOptions"
               :disabled="disabled || planBound"
               style="width: 100%"
-              @change="(val: unknown) => saveTask('TaskIndex', Number(val))"
+              @change="(val: unknown) => saveTask('task_index', Number(val))"
             />
           </a-form-item>
         </a-col>
@@ -433,11 +433,11 @@ onMounted(() => {
       </a-row>
       <SwitchTile
         class="oknte-exit-tile"
-        :title="t('config.Task.ExitOnFinish')"
+        :title="t('config.task.exit_on_finish')"
         :description="t('user.exitOnFinishHint')"
         :checked="exitOnFinish"
         :disabled="disabled"
-        @change="checked => saveTask('ExitOnFinish', checked)"
+        @change="checked => saveTask('exit_on_finish', checked)"
       />
     </SectionCard>
 

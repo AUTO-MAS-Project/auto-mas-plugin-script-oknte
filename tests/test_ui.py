@@ -143,6 +143,11 @@ async def test_i18n_catalogs_load_with_identical_nonempty_keys(tmp_path):
         messages, _ = await manager.get_messages(locale)
         namespace = messages["plugins"][NAME]
         assert namespace["panel"]["user"]["task"]
+        assert namespace["plan"]["config"]["info"]["mode"]["options"].keys() == {
+            "ALL",
+            "Weekly",
+            "Rotate",
+        }
         assert namespace["config"]["info"]["mode"]["options"].keys() == {
             "shared",
             "independent",
@@ -302,9 +307,9 @@ async def test_panel_root_task_native_config_and_plan_overrides(editor, tmp_path
         "logPath": str(root / "logs" / "ok-script.log"),
         "configPathMode": "Folder",
     }
-    assert script.Info.RootPath == root
-    assert script.Script.ConfigPath == native
-    assert script.Script.ConfigPathMode == "Folder"
+    assert script.info.root_path == root
+    assert script.script.config_path == native
+    assert script.script.config_path_mode == "Folder"
 
     user_url = f"{prefix}/user/{script.uid}/{user.uid}"
     user_headers = editor_headers(frontend, "user")

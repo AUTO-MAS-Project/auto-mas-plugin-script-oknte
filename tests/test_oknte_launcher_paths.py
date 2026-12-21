@@ -86,9 +86,9 @@ async def test_client_validation(worker, region, tmp_path, monkeypatch):
     info = worker.device.control.config.info
     info.launch_path = shell
     worker.script_config = Mock()
-    worker.script_config.Info.RootPath = tmp_path
-    worker.script_config.Script.ScriptPath = shell
-    worker.script_config.Game.Type = "Client"
+    worker.script_config.info.root_path = tmp_path
+    worker.script_config.script.script_path = shell
+    worker.script_config.game_options.type = "Client"
     worker.cur_user_config = Mock()
     worker.task_info = SimpleNamespace(is_queue_task=False)
     worker.native_base = False
@@ -152,7 +152,7 @@ async def test_same_path_direct_launch_does_not_kill_game_on_cleanup(
     info.path = client
     info.launch_path = client
     worker.script_config = SimpleNamespace(
-        Game=SimpleNamespace(Enabled=True, Type="Client")
+        game_options=SimpleNamespace(enabled=True, type="Client")
     )
     worker.oknte_process_manager = SimpleNamespace(
         kill=AsyncMock(),
