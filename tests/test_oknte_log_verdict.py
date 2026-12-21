@@ -10,8 +10,8 @@ from app.core import Notify, Publisher
 from app.core.ws import protocol
 from app.models.notification.report import TaskResultReport
 from app.models.task import LogRecord
-from app.task.history_core import TaskHistorySession
 from app.utils import process
+from auto_mas_core import History
 
 from auto_mas_oknte_adapter import auto_proxy as proxy_module
 from auto_mas_oknte_adapter.auto_proxy import AutoProxyTask
@@ -77,7 +77,7 @@ async def test_log_stalls_only_after_timeout_boundary(stall_proxy, log_clock):
     latest_time = datetime.now().astimezone()
     proxy.cur_user_log = await user.add_log_record(latest_time, LogRecord())
     lines = ["普通日志\n"]
-    limit = proxy.script_config.Run.RunTimeLimit * 60
+    limit = proxy.script_config.run.run_time_limit * 60
 
     for elapsed in (0, limit - 1, limit):
         log_clock.return_value = 100.0 + elapsed
@@ -99,7 +99,7 @@ async def test_log_progress_restarts_stall_timer(stall_proxy, log_clock):
     proxy.cur_user_log = await proxy.cur_user_item.add_log_record(
         latest_time, LogRecord()
     )
-    limit = proxy.script_config.Run.RunTimeLimit * 60
+    limit = proxy.script_config.run.run_time_limit * 60
 
     await proxy.check_log(["普通日志\n"], latest_time)
     log_clock.return_value += limit - 1
@@ -120,7 +120,7 @@ async def test_process_exit_takes_priority_over_log_stall(stall_proxy, log_clock
     lines = ["普通日志\n"]
     await proxy.check_log(lines, latest_time)
 
-    log_clock.return_value += proxy.script_config.Run.RunTimeLimit * 60 + 1
+    log_clock.return_value += proxy.script_config.run.run_time_limit * 60 + 1
     proxy.oknte_process_manager.is_running.return_value = False
     await proxy.check_log(lines, latest_time)
 
@@ -136,7 +136,7 @@ async def test_retry_resets_log_stall_and_keeps_terminal_signal(
     proxy = attempt_proxy
     latest_time = datetime.now().astimezone()
     lines = ["普通日志\n"]
-    limit = proxy.script_config.Run.RunTimeLimit * 60
+    limit = proxy.script_config.run.run_time_limit * 60
     second_started = asyncio.Event()
 
     async def first_attempt(*args):
@@ -184,9 +184,9 @@ async def test_first_empty_callback_uses_monitor_start_time(
     attempt_proxy, log_clock, monkeypatch, first_offset, receive_progress
 ):
     proxy = attempt_proxy
-    proxy.script_config.Run.RunTimesLimit = 1
+    proxy.script_config.run.run_times_limit = 1
     await proxy.script_config.commit()
-    limit = proxy.script_config.Run.RunTimeLimit * 60
+    limit = proxy.script_config.run.run_time_limit * 60
     started = asyncio.Event()
 
     async def start_monitor(*args):
@@ -1127,13 +1127,12 @@ async def test_startup_error_is_kept_in_history_without_runtime_logs(
     monkeypatch.setattr(proxy, "run_user_scripts_after", AsyncMock())
     monkeypatch.setattr(Notify, "send_notice", AsyncMock())
     monkeypatch.setattr(Notify, "push_statistics_report", AsyncMock())
-    proxy.history = TaskHistorySession(proxy.task_info)
     save_history = AsyncMock()
-    monkeypatch.setattr(proxy.history, "save_user_history", save_history)
+    monkeypatch.setattr(History, "record", save_history)
 
     await proxy.run()
 
-    records = save_history.await_args.args[0]
+    records = [call.args[0] for call in save_history.await_args_list]
     assert len(records) == attempts
     assert startup.await_count == attempts
     if not stopped:
@@ -1178,7 +1177,6 @@ async def test_final_report_keeps_real_failures_and_reconciles_stamina(
         script_id=str(uuid.uuid4()), user_id=str(uid)
     )
     expander = OkNteExpander(script, config)
-    expander.history = TaskHistorySession(root)
 
     lines = [
         f"{_CLAIM_START}\n",
@@ -1207,10 +1205,7 @@ async def test_final_report_keeps_real_failures_and_reconciles_stamina(
     monkeypatch.setattr(proxy_module.OkNteProcessManager, "kill", AsyncMock())
     monkeypatch.setattr(process, "kill_process", AsyncMock(return_value=True))
     monkeypatch.setattr(process, "is_process_stopped", AsyncMock(return_value=True))
-    monkeypatch.setattr(
-        expander.history, "begin_user_history_capture", lambda *a, **k: None
-    )
-    monkeypatch.setattr(expander.history, "save_user_history", AsyncMock())
+    monkeypatch.setattr(History, "record", AsyncMock())
     monkeypatch.setattr(Notify, "push_statistics_report", AsyncMock())
     push_result = AsyncMock()
     publish = AsyncMock()
@@ -1295,7 +1290,7 @@ async def test_final_report_records_multi_failure_attempts_without_node_push(
         OkNteConfig(
             Info={"RootPath": tmp_path},
             Game={"Enabled": False, "CloseOnFinish": False},
-            Run={"RunTimesLimit": 2},
+            Run={"RunTimesLimit": 2, "failure_replay_enabled": True},
             Script={
                 "ScriptPath": program,
                 "LogPath": log_path,
@@ -1313,7 +1308,6 @@ async def test_final_report_records_multi_failure_attempts_without_node_push(
         script_id=str(uuid.uuid4()), user_id=str(uid)
     )
     expander = OkNteExpander(script, config)
-    expander.history = TaskHistorySession(root)
 
     lines = [
         _daily_round(
@@ -1322,6 +1316,19 @@ async def test_final_report_records_multi_failure_attempts_without_node_push(
         ),
         "END:42\n",
     ]
+    from types import SimpleNamespace
+
+    from auto_mas_core import Plugin
+
+    replay = AsyncMock(
+        return_value=SimpleNamespace(path=tmp_path / "replay.mp4", archive_mode="copy")
+    )
+    lookup = Plugin.services.get
+    monkeypatch.setattr(
+        Plugin.services,
+        "get",
+        lambda key, *args: replay if key == "obs.save_replay" else lookup(key, *args),
+    )
     startup = AsyncMock()
     monkeypatch.setattr(proxy_module.OkNteProcessManager, "open_oknte", startup)
 
@@ -1343,11 +1350,8 @@ async def test_final_report_records_multi_failure_attempts_without_node_push(
     monkeypatch.setattr(proxy_module.OkNteProcessManager, "kill", AsyncMock())
     monkeypatch.setattr(process, "kill_process", AsyncMock(return_value=True))
     monkeypatch.setattr(process, "is_process_stopped", AsyncMock(return_value=True))
-    monkeypatch.setattr(
-        expander.history, "begin_user_history_capture", lambda *a, **k: None
-    )
     save_history = AsyncMock()
-    monkeypatch.setattr(expander.history, "save_user_history", save_history)
+    monkeypatch.setattr(History, "record", save_history)
     monkeypatch.setattr(Notify, "push_statistics_report", AsyncMock())
     push_result = AsyncMock()
     monkeypatch.setattr(Notify, "push_proxy_result", push_result)
@@ -1358,9 +1362,13 @@ async def test_final_report_records_multi_failure_attempts_without_node_push(
     assert expander.error is None
     assert user.status == "异常"
     assert startup.await_count == 2
-    save_history.assert_awaited_once()
-    records = save_history.await_args.args[0]
+    replay.assert_awaited_once_with()
+    assert save_history.await_count == 2
+    records = [call.args[0] for call in save_history.await_args_list]
     assert [record.message for record in records] == [expected, expected]
+    assert not records[0].attachments
+    (video,) = records[1].attachments
+    assert video.path == tmp_path / "replay.mp4" and video.role == "failure_replay"
     assert expected in user.result
     assert expected in script.log
     push_result.assert_awaited_once()

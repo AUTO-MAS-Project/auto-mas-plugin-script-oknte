@@ -59,7 +59,7 @@ async def test_client_lookup_and_cleanup_share_the_device(tmp_path, monkeypatch)
     def handle(name):
         exe = tmp_path / name
         exe.touch()
-        info = SimpleNamespace(type="client", launch_path=exe)
+        info = SimpleNamespace(type="client", path=None, launch_path=exe)
         return SimpleNamespace(
             control=SimpleNamespace(config=SimpleNamespace(info=info))
         )
@@ -88,7 +88,7 @@ async def test_client_lookup_and_cleanup_share_the_device(tmp_path, monkeypatch)
     assert worker._resolve_launcher_path() is None
     with pytest.raises(RuntimeError, match="请绑定异环客户端"):
         await worker._mas_launch_game_before_task()
-    config.Game.LaunchBeforeTask = False
+    config.game_options.launch_before_task = False
     await config.commit()
     worker = AutoProxyTask(expander, user, account, device=None)
     assert worker.game_manager is None

@@ -1,6 +1,8 @@
 """托管、账号和计划编辑器的宿主契约。"""
 
 import json
+import os
+import tomllib
 from email import message_from_bytes
 from pathlib import Path
 from shutil import copy2, copytree
@@ -17,18 +19,21 @@ from app.models.config import PluginRecord, PluginRegistryCollection
 from app.plugin.calls import CallGate
 from app.plugin.frontend import MountedFrontend
 from app.plugin.http import HttpRegistry
+from app.plugin.runtime.icon import read_package_icon
 from app.plugin.runtime.metadata import parse_to_plugin_meta, parse_to_plugin_record
 from app.plugin.types import PluginState
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from packaging.requirements import Requirement
 
+import auto_mas_oknte_adapter
+
 NAME = "oknte_adapter"
 MODULE = "auto_mas_oknte_adapter"
 SOURCE = Path(__file__).resolve().parents[1]
-PACKAGE = SOURCE / "src" / MODULE
+PACKAGE = Path(auto_mas_oknte_adapter.__file__).resolve().parent
 PAGES = {"script", "user", "plan"}
-LOCALES = ("zh-CN", "en-US", "ja-JP")
+LOCALES = ("zh-CN", "zh-TW", "en-US", "ja-JP", "de-DE", "sv-SE")
 
 
 def frontend_mount():
@@ -115,7 +120,7 @@ async def test_i18n_catalogs_load_with_identical_nonempty_keys(tmp_path):
         json.loads((PACKAGE / "i18n" / f"{locale}.json").read_text(encoding="utf-8"))
         for locale in LOCALES
     ]
-    assert catalogs[0].keys() == catalogs[1].keys() == catalogs[2].keys()
+    assert all(catalog.keys() == catalogs[0].keys() for catalog in catalogs[1:])
     for catalog in catalogs:
         assert all(
             key.startswith(f"plugins.{NAME}.")
@@ -123,7 +128,14 @@ async def test_i18n_catalogs_load_with_identical_nonempty_keys(tmp_path):
             and value.strip()
             for key, value in catalog.items()
         )
-    for filename in ("zh_CN.json", "en.json", "ja.json"):
+    for filename in (
+        "zh_CN.json",
+        "zh_TW.json",
+        "en.json",
+        "ja.json",
+        "de_DE.json",
+        "sv_SE.json",
+    ):
         (tmp_path / filename).write_text('{"core.test": "host"}', encoding="utf-8")
     manager = I18nManager(tmp_path)
     manager.set_package_roots({NAME: PACKAGE})
@@ -131,7 +143,12 @@ async def test_i18n_catalogs_load_with_identical_nonempty_keys(tmp_path):
         messages, _ = await manager.get_messages(locale)
         namespace = messages["plugins"][NAME]
         assert namespace["panel"]["user"]["task"]
-        assert namespace["config"]["Info"]["Base"]["options"].keys() == {
+        assert namespace["plan"]["config"]["info"]["mode"]["options"].keys() == {
+            "ALL",
+            "Weekly",
+            "Rotate",
+        }
+        assert namespace["config"]["info"]["mode"]["options"].keys() == {
             "shared",
             "independent",
             "native",
@@ -193,9 +210,10 @@ async def test_three_editor_blocks_and_restore_targets(editor):
     user_ui = config_editor_context(user)
     assert user_ui.blocks is None
     assert user_ui.frontendSurfaces == {"user": user_mount}
-    assert any(
-        hint["field"] == "edit_native" and hint["editable"]
-        for hint in user._get_ui_hints()["action"]
+    assert "ScriptConfig" in user.info.supported_modes
+    assert all(
+        hint["field"] != "edit_native"
+        for hint in user._get_ui_hints().get("action", [])
     )
     plan_ui = config_editor_context(plan)
     assert plan_ui.blocks is None
@@ -289,9 +307,9 @@ async def test_panel_root_task_native_config_and_plan_overrides(editor, tmp_path
         "logPath": str(root / "logs" / "ok-script.log"),
         "configPathMode": "Folder",
     }
-    assert script.Info.RootPath == root
-    assert script.Script.ConfigPath == native
-    assert script.Script.ConfigPathMode == "Folder"
+    assert script.info.root_path == root
+    assert script.script.config_path == native
+    assert script.script.config_path_mode == "Folder"
 
     user_url = f"{prefix}/user/{script.uid}/{user.uid}"
     user_headers = editor_headers(frontend, "user")
@@ -399,16 +417,20 @@ async def test_panel_returns_partial_save_details(editor, monkeypatch, tmp_path)
     assert "simulated file write failure" in detail["message"]
 
 
-def test_wheel_contains_ui_and_locales(monkeypatch, tmp_path):
-    from setuptools.build_meta import build_wheel
+def test_wheel_contains_ui_locales_and_icon(monkeypatch, tmp_path):
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        [wheel] = (SOURCE / "dist").glob("*.whl")
+        assert not PACKAGE.is_relative_to(SOURCE / "src")
+    else:
+        from setuptools.build_meta import build_wheel
 
-    checkout = tmp_path / "sources"
-    checkout.mkdir()
-    for filename in ("pyproject.toml", "README.md", "LICENSE"):
-        copy2(SOURCE / filename, checkout)
-    copytree(PACKAGE, checkout / "src" / MODULE)
-    monkeypatch.chdir(checkout)
-    wheel = tmp_path / build_wheel(str(tmp_path))
+        checkout = tmp_path / "sources"
+        checkout.mkdir()
+        for filename in ("pyproject.toml", "README.md", "LICENSE"):
+            copy2(SOURCE / filename, checkout)
+        copytree(PACKAGE, checkout / "src" / MODULE)
+        monkeypatch.chdir(checkout)
+        wheel = tmp_path / build_wheel(str(tmp_path))
     with ZipFile(wheel) as archive:
         metadata = next(
             name for name in archive.namelist() if name.endswith(".dist-info/METADATA")
@@ -416,9 +438,30 @@ def test_wheel_contains_ui_and_locales(monkeypatch, tmp_path):
         metadata_msg = message_from_bytes(archive.read(metadata))
         market_meta = parse_to_plugin_meta(metadata_msg)
         assert market_meta is not None
-        assert set(market_meta.info.display_name_i18n) == {"zh_CN", "en", "ja"}
-        assert set(market_meta.info.description_i18n) == {"zh_CN", "en", "ja"}
-        assert set(market_meta.info.tags_i18n) == {"zh_CN", "en", "ja"}
+        assert set(market_meta.info.display_name_i18n) == {
+            "zh_CN",
+            "zh_TW",
+            "en",
+            "ja",
+            "de_DE",
+            "sv_SE",
+        }
+        assert set(market_meta.info.description_i18n) == {
+            "zh_CN",
+            "zh_TW",
+            "en",
+            "ja",
+            "de_DE",
+            "sv_SE",
+        }
+        assert set(market_meta.info.tags_i18n) == {
+            "zh_CN",
+            "zh_TW",
+            "en",
+            "ja",
+            "de_DE",
+            "sv_SE",
+        }
         record = parse_to_plugin_record(
             metadata_msg,
             import_name=MODULE,
@@ -431,22 +474,38 @@ def test_wheel_contains_ui_and_locales(monkeypatch, tmp_path):
             if (requirement := Requirement(item)).name == "auto-mas-core"
         ]
         assert len(core_requirements) == 1
-        assert str(core_requirements[0].specifier) == "==5.10.0b2.dev2"
+        project = tomllib.loads((SOURCE / "pyproject.toml").read_text("utf-8"))[
+            "project"
+        ]
+        [declared] = [
+            dependency
+            for dependency in map(Requirement, project["dependencies"])
+            if dependency.name == "auto-mas-core"
+        ]
+        assert core_requirements[0] == declared
         required = {
+            f"{MODULE}/auto_mas_icon.png",
             f"{MODULE}/ui/manifest.json",
             *(f"{MODULE}/ui/{page}.js" for page in PAGES),
             *(f"{MODULE}/ui/{page}.css" for page in PAGES),
             *(f"{MODULE}/i18n/{locale}.json" for locale in LOCALES),
         }
         assets = {
-            path.relative_to(PACKAGE.parent).as_posix()
-            for folder in ("ui", "i18n")
-            for path in (PACKAGE / folder).rglob("*")
-            if path.is_file()
+            f"{MODULE}/auto_mas_icon.png",
+            *(
+                path.relative_to(PACKAGE.parent).as_posix()
+                for folder in ("ui", "i18n")
+                for path in (PACKAGE / folder).rglob("*")
+                if path.is_file()
+            ),
         }
         assert required <= assets <= set(archive.namelist())
         for asset in assets:
             assert archive.read(asset) == (PACKAGE.parent / asset).read_bytes()
+
+        installed = tmp_path / "installed"
+        archive.extract(f"{MODULE}/auto_mas_icon.png", installed)
+        assert read_package_icon(installed / MODULE) is not None
 
 
 @pytest.mark.asyncio

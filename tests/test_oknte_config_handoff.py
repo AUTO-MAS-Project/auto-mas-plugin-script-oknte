@@ -61,11 +61,9 @@ async def test_residual_script_blocks_account_handoff_and_config_restore(
             },
         )
     )
-    first_id = config.UserData.add(OkNteUserConfig, payload={"Info": {"Name": "first"}})
-    second_id = config.UserData.add(
-        OkNteUserConfig, payload={"Info": {"Name": "second"}}
-    )
-    await config.UserData.commit()
+    first_id = config.users.add(OkNteUserConfig, payload={"Info": {"Name": "first"}})
+    second_id = config.users.add(OkNteUserConfig, payload={"Info": {"Name": "second"}})
+    await config.users.commit()
     monkeypatch.setattr(Config, "ScriptConfig", {uuid.UUID(script_id): config})
     _root, script, _user = await create_runtime_tree(
         script_id=script_id, user_id=str(first_id)
@@ -316,7 +314,7 @@ async def test_first_config_publish_waits_for_plan_composition(
     await task.prepare()
     task.plan_active = True
 
-    monkeypatch.setattr(Config, "PlanConfig", {account.Info.PlanMode: plan})
+    monkeypatch.setattr(Config, "PlanConfig", {account.info.plan_mode: plan})
     monkeypatch.setattr(task, "_ensure_oknte_mas_config_dir", lambda: source)
     monkeypatch.setattr(process, "kill_process", AsyncMock(return_value=True))
     monkeypatch.setattr(process, "is_process_stopped", AsyncMock(return_value=True))

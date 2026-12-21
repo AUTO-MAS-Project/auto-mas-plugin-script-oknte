@@ -52,25 +52,39 @@ def runtime_executables(root: Path) -> list[Path]:
     ]
 
 
+def _path_variants(path: Path) -> tuple[Path, ...]:
+    """同时保留原始路径与解析符号链接/Junction 后的路径，兼容链接安装目录。"""
+    try:
+        resolved = path.resolve(strict=False)
+    except OSError:
+        return (path,)
+    return (path,) if resolved == path else (path, resolved)
+
+
+def _same_path(left: Path, right: Path) -> bool:
+    """按原始路径与解析后真实路径判断两个可执行文件路径是否指向同一目标。"""
+    return bool(set(_path_variants(left)) & set(_path_variants(right)))
+
+
 class OkNteProcessManager(ProcessManager):
     """只在当前安装内识别本体；兼容旧自动路径，保留自定义追踪条件。"""
 
     def __init__(self, config: OkNteConfig):
         super().__init__(reseek_target=True)
         self.config = config
-        self.root = config.Info.RootPath
+        self.root = config.info.root_path
         if self.root is None:
             raise ValueError("RootPath未配置，请检查路径设置")
         self._automatic_target_info: ProcessInfo | None = None
 
     def _custom_target(self) -> ProcessInfo | None:
-        name = str(self.config.Script.TrackProcessName or "").strip()
-        exe = str(self.config.Script.TrackProcessExe or "").strip()
-        cmdline = str(self.config.Script.TrackProcessCmdline or "").strip()
+        name = str(self.config.script.track_process_name or "").strip()
+        exe = str(self.config.script.track_process_exe or "").strip()
+        cmdline = str(self.config.script.track_process_cmdline or "").strip()
         defaults = runtime_executables(self.root)
         if (
             (not name or name in {"pythonw.exe", "ok-nte.exe"})
-            and (not exe or Path(exe) in defaults)
+            and (not exe or any(_same_path(Path(exe), item) for item in defaults))
             and not cmdline
         ):
             return None
@@ -89,17 +103,15 @@ class OkNteProcessManager(ProcessManager):
         on_log: Callable[[str], Awaitable[None]] | None = None,
     ) -> None:
         """启动上游入口，按自定义条件或实际本体接管生命周期。"""
-        track = require_runtime or self.config.Script.IfTrackProcess
+        track = require_runtime or self.config.script.if_track_process
         custom = self._custom_target() if track and use_custom_target else None
         launcher = (
-            Path(program) == self.root / "ok-nte.exe"
+            _same_path(Path(program), self.root / "ok-nte.exe")
             and runtime_dir(self.root) != self.root
         )
         if not track or not launcher:
             started = time.time()
-            await self.open_process(
-                program, *args, target_process=custom, retain_desktop_descendants=track
-            )
+            await self.open_process(program, *args, target_process=custom)
             if track and custom is None:
                 await self.search_runtime_process(min_create_time=started)
             return
@@ -108,7 +120,7 @@ class OkNteProcessManager(ProcessManager):
         sources = await asyncio.to_thread(open_launcher_logs, log_dir)
         started = time.monotonic()
         started_at = time.time()
-        await self.open_process(program, *args, retain_desktop_descendants=True)
+        await self.open_process(program, *args)
 
         async def search(timeout_seconds: float) -> None:
             if custom is not None:
@@ -138,9 +150,6 @@ class OkNteProcessManager(ProcessManager):
                 include_update_check=False,
             )
         except BaseException:
-            # 对齐父类显式目标启动失败时的分身进程收尾。
-            if custom is not None and self._desktop_process is not None:
-                await self.clear()
             raise
 
     async def search_runtime_process(
@@ -151,26 +160,43 @@ class OkNteProcessManager(ProcessManager):
         """自动搜索本次安装的主进程；不改变父类显式目标搜索的契约。"""
 
         def scan() -> tuple[psutil.Process, float, str] | None:
-            executables = runtime_executables(self.root)
+            executable_sets = [
+                set(_path_variants(candidate))
+                for candidate in runtime_executables(self.root)
+            ]
+            target_names = {
+                path.name.casefold()
+                for variants in executable_sets
+                for path in variants
+            }
             candidates: list[tuple[int, float, int, psutil.Process, str]] = []
             for proc, info in iter_scoped_process_info(
                 ["exe", "cmdline", "create_time"]
             ):
                 executable = info["exe"]
-                if not executable or not info["cmdline"]:
+                created = info["create_time"]
+                if not executable or created is None or not info["cmdline"]:
+                    continue
+                if min_create_time is not None and created < min_create_time - 2:
                     continue
                 # 冻结包的 multiprocessing worker 与 GUI 共用 EXE，不能当作本体。
                 if "--multiprocessing-fork" in info["cmdline"]:
                     continue
                 exe = Path(executable)
-                created = info["create_time"]
-                if exe not in executables or created is None:
+                if exe.name.casefold() not in target_names:
                     continue
-                if min_create_time is not None and created < min_create_time - 2:
-                    continue
-                candidates.append(
-                    (executables.index(exe), created, proc.pid, proc, executable)
+                exe_variants = set(_path_variants(exe))
+                matched_index = next(
+                    (
+                        index
+                        for index, variants in enumerate(executable_sets)
+                        if exe_variants & variants
+                    ),
+                    None,
                 )
+                if matched_index is None:
+                    continue
+                candidates.append((matched_index, created, proc.pid, proc, executable))
             if not candidates:
                 return None
             _, created, _, proc, executable = min(candidates)
@@ -212,15 +238,17 @@ class OkNteProcessManager(ProcessManager):
         return True
 
     def cleanup_executables(self) -> list[Path]:
-        script_path = self.config.Script.ScriptPath
+        script_path = self.config.script.script_path
         if script_path is None:
             raise ValueError("ScriptPath未配置，请检查路径设置")
-        paths = [script_path]
-        paths.extend(runtime_executables(self.root))
-        track_exe = str(self.config.Script.TrackProcessExe or "").strip()
+        raw_paths = [script_path, *runtime_executables(self.root)]
+        track_exe = str(self.config.script.track_process_exe or "").strip()
         if track_exe:
-            paths.append(Path(track_exe))
-        return list(dict.fromkeys(paths))
+            raw_paths.append(Path(track_exe))
+        expanded: list[Path] = []
+        for path in raw_paths:
+            expanded.extend(_path_variants(path))
+        return list(dict.fromkeys(expanded))
 
     async def confirm_stopped(self, *, all_sessions: bool = False) -> bool:
         """按路径确认启动器、本体和配置的追踪目标已退出。"""

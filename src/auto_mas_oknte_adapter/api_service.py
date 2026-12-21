@@ -27,11 +27,13 @@ from auto_mas_core.host.utils import get_logger
 
 from .config import OkNteConfig as RuntimeOkNteConfig
 from .config_schema import (
+    CONFIG_DISPLAY_NAMES,
     CONFIG_GROUPS,
     DAILY_ROUTINE_CONFIGS_FILE,
     DAILY_ROUTINE_TASK_FILE,
     DEFAULT_CONFIG_DATA,
-    PLUGIN_CONFIG_GROUP,
+    TASK_INDEX_MAP,
+    UNCLASSIFIED_CONFIG_GROUP,
     _normalize_daily_routine_items,
     _translate,
     build_fields_for_config,
@@ -92,6 +94,7 @@ def resolve_root_layout(root_path: Path) -> dict[str, str]:
         "configPathMode": "Folder",
     }
 
+
 _BUILTIN_EDITABLE_KEYS = {
     name.casefold() for names in CONFIG_GROUPS.values() for name in names
 }
@@ -110,7 +113,7 @@ def preview_task_argument(script_id: str, task_index: int) -> str:
     from .tools.arguments import task_argument
 
     _, script_config = _oknte_script_config(script_id)
-    root_path = script_config.Info.RootPath
+    root_path = script_config.info.root_path
     if root_path is None:
         raise ValueError("请设置 OK-NTE 脚本路径")
     return task_argument(root_path, task_index)
@@ -121,7 +124,7 @@ def _oknte_mas_config_context(
 ) -> tuple[RuntimeOkNteConfig, Path, PluginConfigCatalog, ConfigSyncResult]:
     script_uid, script_config = _oknte_script_config(script_id)
     user_uid = uuid.UUID(user_id)
-    if user_uid not in script_config.UserData:
+    if user_uid not in script_config.users:
         raise ValueError("OK-NTE 账号不存在，请刷新后重试")
     if script_config.is_locked:
         raise ValueError("OK-NTE 正在运行，请结束任务后编辑")
@@ -261,11 +264,15 @@ def _sanitize_dict_patch(
             )
         elif isinstance(value, list):
             if protected_object:
-                raise ValueError(f"字段 {key} 包含受保护的内部状态或隐藏子项，不能被替换为列表")
+                raise ValueError(
+                    f"字段 {key} 包含受保护的内部状态或隐藏子项，不能被替换为列表"
+                )
             cleaned[key] = _sanitize_list_patch(value, existing_val)
         else:
             if protected_object:
-                raise ValueError(f"字段 {key} 包含受保护的内部状态或隐藏子项，不能被标量覆盖")
+                raise ValueError(
+                    f"字段 {key} 包含受保护的内部状态或隐藏子项，不能被标量覆盖"
+                )
             cleaned[key] = deepcopy(value)
     return cleaned
 
@@ -278,12 +285,12 @@ def list_configs_with_warnings(
         script_id, user_id
     )
 
-    root_path = script_config.Info.RootPath
+    root_path = script_config.info.root_path
     option_labels = load_oknte_option_labels(root_path) if root_path else {}
 
     configs_info = get_all_config_info(catalog)
-    if script_config.Script.ConfigPathMode == "File":
-        config_path = script_config.Script.ConfigPath
+    if script_config.script.config_path_mode == "File":
+        config_path = script_config.script.config_path
         if config_path is None:
             raise ValueError("ConfigPath未配置，请检查路径设置")
         filename = config_path.name
@@ -300,7 +307,7 @@ def list_configs_with_warnings(
                     {
                         "filename": entry.filename,
                         "displayName": entry.translated_display_name(option_labels),
-                        "group": PLUGIN_CONFIG_GROUP,
+                        "group": entry.group,
                         "taskIndex": None,
                         "fieldCount": max(
                             len(entry.fields), len(entry.default_config), 1
@@ -310,26 +317,63 @@ def list_configs_with_warnings(
                     }
                 ]
             else:
-                configs_info = [
-                    {
-                        "filename": filename,
-                        "displayName": _translate(
-                            filename.removesuffix(".json"), option_labels
+                builtin_group = catalog.builtin_group_of(filename)
+                if builtin_group is not None:
+                    display_name = next(
+                        (
+                            label
+                            for registered, label in CONFIG_DISPLAY_NAMES.items()
+                            if registered.casefold() == target_key
                         ),
-                        "group": PLUGIN_CONFIG_GROUP,
-                        "taskIndex": None,
-                        "fieldCount": 1,
-                        "editable": True,
-                        "source": {
-                            "kind": "unclassified",
-                            "pluginId": None,
-                            "pluginName": None,
-                            "metadataSource": "json",
-                            "status": "unverified",
-                            "warnings": [],
-                        },
-                    }
-                ]
+                        _translate(filename.removesuffix(".json"), option_labels),
+                    )
+                    task_index = next(
+                        (
+                            index
+                            for registered, index in TASK_INDEX_MAP.items()
+                            if registered.casefold() == target_key
+                        ),
+                        None,
+                    )
+                    configs_info = [
+                        {
+                            "filename": filename,
+                            "displayName": display_name,
+                            "group": builtin_group,
+                            "taskIndex": task_index,
+                            "fieldCount": 1,
+                            "editable": True,
+                            "source": {
+                                "kind": "builtin",
+                                "pluginId": None,
+                                "pluginName": None,
+                                "metadataSource": "json",
+                                "status": "verified",
+                                "warnings": [],
+                            },
+                        }
+                    ]
+                else:
+                    configs_info = [
+                        {
+                            "filename": filename,
+                            "displayName": _translate(
+                                filename.removesuffix(".json"), option_labels
+                            ),
+                            "group": UNCLASSIFIED_CONFIG_GROUP,
+                            "taskIndex": None,
+                            "fieldCount": 1,
+                            "editable": True,
+                            "source": {
+                                "kind": "unclassified",
+                                "pluginId": None,
+                                "pluginName": None,
+                                "metadataSource": "json",
+                                "status": "unverified",
+                                "warnings": [],
+                            },
+                        }
+                    ]
 
     corrupted_panel_keys = {name.casefold() for name in sync_result.corrupted_files}
     corrupted_native_keys = {
@@ -426,10 +470,10 @@ def save_configs(script_id: str, user_id: str, *, configs: dict) -> list[str]:
     }
     unsafe_keys = {name.casefold() for name in sync_result.unsafe_files}
 
-    file_mode = script_config.Script.ConfigPathMode == "File"
+    file_mode = script_config.script.config_path_mode == "File"
     allowed_file_key: str | None = None
     if file_mode:
-        config_path = script_config.Script.ConfigPath
+        config_path = script_config.script.config_path
         if config_path is None:
             raise ValueError("ConfigPath未配置，请检查路径设置")
         allowed_file_key = config_path.name.casefold()
@@ -454,13 +498,16 @@ def save_configs(script_id: str, user_id: str, *, configs: dict) -> list[str]:
             if key not in editable_keys:
                 raise ValueError(f"配置文件 {filename} 当前不可编辑或未获授权")
             if entry is not None and not entry.editable:
-                raise ValueError(f"配置文件 {filename} 当前处于只读或冲突状态，禁止保存")
+                raise ValueError(
+                    f"配置文件 {filename} 当前处于只读或冲突状态，禁止保存"
+                )
         else:
             if entry is not None and (
-                entry.status in {"conflict", "unavailable"}
-                or not entry.editable
+                entry.status in {"conflict", "unavailable"} or not entry.editable
             ):
-                raise ValueError(f"配置文件 {filename} 当前处于冲突或只读状态，禁止保存")
+                raise ValueError(
+                    f"配置文件 {filename} 当前处于冲突或只读状态，禁止保存"
+                )
 
         if key in unsafe_keys or key in corrupted_panel_keys:
             raise ValueError(f"配置文件 {filename} 已损坏或路径不受信任，禁止保存")
@@ -481,7 +528,9 @@ def save_configs(script_id: str, user_id: str, *, configs: dict) -> list[str]:
                     f"配置文件 {actual_name} 已损坏，已暂停保存以防覆盖原数据: {exc}"
                 ) from exc
         elif key in corrupted_native_keys:
-            raise ValueError(f"原生配置文件 {filename} 已损坏，已暂停保存以防掩盖原数据")
+            raise ValueError(
+                f"原生配置文件 {filename} 已损坏，已暂停保存以防掩盖原数据"
+            )
 
         hidden_meta = entry.fields if entry is not None else {}
         sanitized_patch = _sanitize_dict_patch(
@@ -527,7 +576,7 @@ def _select_reference_script(plan_uid: uuid.UUID) -> RuntimeOkNteConfig | None:
             Config.ScriptConfig.items(), key=lambda pair: str(pair[0])
         )
         if isinstance(script, RuntimeOkNteConfig)
-        and any(user.Info.PlanMode == plan_uid for _, user in script.UserData.items())
+        and any(user.info.plan_mode == plan_uid for _, user in script.users.items())
     ]
     return candidates[0] if candidates else None
 
@@ -549,21 +598,21 @@ def plan_slot_detail(
     if group != day:
         raise ValueError("无效的计划日期")
 
-    key = getattr(plan, group).Key
+    key = getattr(plan, plan.slot_field(group)).key
     reference = _select_reference_script(plan.uid)
     labels: dict[str, str] = {}
     routine_labels: dict[str, str] | None = None
     warnings: list[str] = []
-    if reference is not None and reference.Info.RootPath:
-        labels = load_oknte_option_labels(reference.Info.RootPath)
-        ref_cfg_path = reference.Script.ConfigPath
+    if reference is not None and reference.info.root_path:
+        labels = load_oknte_option_labels(reference.info.root_path)
+        ref_cfg_path = reference.script.config_path
         ref_native_dir = (
             ref_cfg_path.parent
-            if ref_cfg_path is not None and reference.Script.ConfigPathMode == "File"
+            if ref_cfg_path is not None and reference.script.config_path_mode == "File"
             else ref_cfg_path
         )
         ref_catalog = discover_plugin_configs(
-            runtime_root=runtime_dir(reference.Info.RootPath),
+            runtime_root=runtime_dir(reference.info.root_path),
             native_config_dir=ref_native_dir,
         )
         routine_labels = ref_catalog.routine_item_labels
@@ -576,17 +625,17 @@ def plan_slot_detail(
             continue
         source = deepcopy(DEFAULT_CONFIG_DATA.get(name, {}))
         if reference is not None:
-            config_path = reference.Script.ConfigPath
+            config_path = reference.script.config_path
             if config_path is None:
                 raise ValueError("绑定托管未配置脚本配置路径")
             target = (
                 config_path / name
-                if reference.Script.ConfigPathMode == "Folder"
+                if reference.script.config_path_mode == "Folder"
                 else config_path
             )
             if target.name.casefold() == name.casefold() and target.is_file():
                 source = read_oknte_json_object(target)
-        overrides = deepcopy(key.Configs.get(name, {}))
+        overrides = deepcopy(key.configs.get(name, {}))
         merged = merge_oknte_config_data(source, overrides)
         files.append(
             {
@@ -623,21 +672,19 @@ def plan_configs(
     )
     if group != day:
         raise ValueError("无效的计划日期")
-    key = getattr(plan, group).Key
+    key = getattr(plan, plan.slot_field(group)).key
     if configs is not None:
         return group, {
-            "Configs": configs
+            "configs": configs
             if replace
-            else merge_oknte_config_data(key.Configs, configs)
+            else merge_oknte_config_data(key.configs, configs)
         }
     reference = next(
         (
             script
             for _, script in Config.ScriptConfig.items()
             if isinstance(script, RuntimeOkNteConfig)
-            and any(
-                user.Info.PlanMode == plan.uid for _, user in script.UserData.items()
-            )
+            and any(user.info.plan_mode == plan.uid for _, user in script.users.items())
         ),
         None,
     )
@@ -645,20 +692,20 @@ def plan_configs(
     routine_labels: dict[str, str] | None = None
     if reference is not None:
         labels = (
-            load_oknte_option_labels(reference.Info.RootPath)
-            if reference.Info.RootPath
+            load_oknte_option_labels(reference.info.root_path)
+            if reference.info.root_path
             else {}
         )
-        if reference.Info.RootPath:
-            ref_cfg_path = reference.Script.ConfigPath
+        if reference.info.root_path:
+            ref_cfg_path = reference.script.config_path
             ref_native_dir = (
                 ref_cfg_path.parent
                 if ref_cfg_path is not None
-                and reference.Script.ConfigPathMode == "File"
+                and reference.script.config_path_mode == "File"
                 else ref_cfg_path
             )
             ref_catalog = discover_plugin_configs(
-                runtime_root=runtime_dir(reference.Info.RootPath),
+                runtime_root=runtime_dir(reference.info.root_path),
                 native_config_dir=ref_native_dir,
             )
             routine_labels = ref_catalog.routine_item_labels
@@ -670,12 +717,12 @@ def plan_configs(
             continue
         source = DEFAULT_CONFIG_DATA.get(name, {})
         if reference is not None:
-            config_path = reference.Script.ConfigPath
+            config_path = reference.script.config_path
             if config_path is None:
                 raise ValueError("绑定托管未配置脚本配置路径")
             target = (
                 config_path / name
-                if reference.Script.ConfigPathMode == "Folder"
+                if reference.script.config_path_mode == "Folder"
                 else config_path
             )
             if target.name.casefold() == name.casefold() and target.is_file():
@@ -687,10 +734,10 @@ def plan_configs(
                     name, source, labels, extra_routine_labels=routine_labels
                 ),
                 "currentData": merge_oknte_config_data(
-                    source, key.Configs.get(name, {})
+                    source, key.configs.get(name, {})
                 ),
                 "parseError": False,
-                "overrides": key.Configs.get(info["filename"], {}),
+                "overrides": key.configs.get(info["filename"], {}),
             }
         )
     return result

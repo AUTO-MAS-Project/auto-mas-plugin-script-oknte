@@ -13,21 +13,21 @@ license-files = ["LICENSE"]
 authors = [{ name = "AUTO-MAS Team" }]
 keywords = ["auto-mas-plugin", "auto-mas-id:oknte_adapter"]
 dependencies = [
-    "auto-mas-core==5.10.0b2.dev2",
+    "auto-mas-core==5.10.0b2.dev6",
 ]
 
 [project.urls]
-Changelog = "https://github.com/AUTO-MAS-Project/AUTO-MAS-OkNte-Adapter/blob/main/CHANGELOG.md"
+Changelog = "https://github.com/AUTO-MAS-Project/auto-mas-plugin-script-oknte/blob/main/CHANGELOG.md"
 Documentation = "https://doc.auto-mas.top/developer/"
 Homepage = "https://auto-mas.top"
-Issues = "https://github.com/AUTO-MAS-Project/AUTO-MAS-OkNte-Adapter/issues"
-Repository = "https://github.com/AUTO-MAS-Project/AUTO-MAS-OkNte-Adapter"
+Issues = "https://github.com/AUTO-MAS-Project/auto-mas-plugin-script-oknte/issues"
+Repository = "https://github.com/AUTO-MAS-Project/auto-mas-plugin-script-oknte"
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
-auto_mas_oknte_adapter = ["py.typed", "ui/*", "ui/**/*", "i18n/*.json", "issue-report.json"]
+auto_mas_oknte_adapter = ["py.typed", "auto_mas_icon.png", "ui/*", "ui/**/*", "i18n/*.json", "issue-report.json"]
 
 [tool.auto-mas]
 bundled = true

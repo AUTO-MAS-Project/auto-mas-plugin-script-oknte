@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.0.0b1]
+
+- 适配宿主 SDK `5.10.0b2.dev6`，统一托管、账号和排期配置并兼容旧档。
+
 ## [Unreleased]
 
 ### Fixed

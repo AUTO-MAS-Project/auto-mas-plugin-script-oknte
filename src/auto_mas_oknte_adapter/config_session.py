@@ -68,9 +68,9 @@ class OkNteSessionMixin:
         self.native_config_saved = False
         self.oknte_process_manager = OkNteProcessManager(self.script_config)
         self.wait_event: asyncio.Event = asyncio.Event()
-        self.script_root_path: Path | None = self.script_config.Info.RootPath
-        self.script_exe_path: Path | None = self.script_config.Script.ScriptPath
-        self.script_config_path: Path | None = self.script_config.Script.ConfigPath
+        self.script_root_path: Path | None = self.script_config.info.root_path
+        self.script_exe_path: Path | None = self.script_config.script.script_path
+        self.script_config_path: Path | None = self.script_config.script.config_path
 
         script_id = self.script_info.info.script_id
         self.mas_config_dir: Path | None = mas_config_dir(script_id, self.cur_user_uid)
@@ -139,7 +139,7 @@ class OkNteSessionMixin:
             return
 
         live = self.script_config_path
-        folder_mode = self.script_config.Script.ConfigPathMode == "Folder"
+        folder_mode = self.script_config.script.config_path_mode == "Folder"
         snapshot = Path.cwd() / "data" / script_id / "Temp"
         source = self.mas_config_dir if folder_mode else self.mas_config_dir / live.name
         if folder_mode or source.is_file():
@@ -200,14 +200,14 @@ class OkNteSessionMixin:
 
         assert self.script_config_path is not None
         self.mas_config_dir.parent.mkdir(parents=True, exist_ok=True)
-        if self.script_config.Script.ConfigPathMode == "Folder":
+        if self.script_config.script.config_path_mode == "Folder":
             if not self.script_config_path.exists():
                 raise FileNotFoundError(
                     "未找到 OK-NTE 配置目录，请在 GUI 中保存后再点击保存配置"
                 )
             _utils_io.swap_in_dir(self.script_config_path, self.mas_config_dir)
             logger.success(f"OK-NTE 配置已保存到: {self.mas_config_dir}")
-        elif self.script_config.Script.ConfigPathMode == "File":
+        elif self.script_config.script.config_path_mode == "File":
             if not self.script_config_path.exists():
                 raise FileNotFoundError(
                     "未找到 OK-NTE 配置文件，请在 GUI 中保存后再点击保存配置"

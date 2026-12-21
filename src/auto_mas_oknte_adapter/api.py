@@ -177,7 +177,11 @@ async def save_oknte_plan_configs(
 ):
     try:
         group, key = oknte_api.plan_configs(plan_id, day, configs, replace=replace)
-        await Config.update_plan(plan_id, {group: {"Key": key}})
+        from .config import OkNtePlanConfig
+
+        await Config.update_plan(
+            plan_id, {OkNtePlanConfig.slot_field(group): {"key": key}}
+        )
         return OutBase()
     except (ValueError, KeyError, OSError) as exc:
         logger.opt(exception=True).warning(f"保存 OK-NTE 计划配置失败: {exc}")

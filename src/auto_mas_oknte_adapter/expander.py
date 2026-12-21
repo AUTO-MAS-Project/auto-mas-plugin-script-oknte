@@ -84,7 +84,7 @@ class OkNteExpander(UserExpander[OkNteConfig]):
         return super().can_run_user(entry) and (
             self.task_info.mode != TaskMode.AUTO_PROXY
             or not isinstance(entry, OkNteUserConfig)
-            or entry.Info.RemainedDay != 0
+            or entry.info.remained_day != 0
         )
 
     async def check(self) -> str | None:
@@ -94,16 +94,16 @@ class OkNteExpander(UserExpander[OkNteConfig]):
             return "托管配置类型错误, 不是 OK-NTE 类型"
         if self.task_info.mode in (TaskMode.SCRIPT_CONFIG, TaskMode.SCRIPT_VIEW):
             if (
-                not self.script_config.Info.RootPath
-                or not self.script_config.Info.RootPath.is_dir()
+                not self.script_config.info.root_path
+                or not self.script_config.info.root_path.is_dir()
             ):
                 return "请设置 OK-NTE 脚本路径"
             if (
-                not self.script_config.Script.ScriptPath
-                or not self.script_config.Script.ScriptPath.is_file()
+                not self.script_config.script.script_path
+                or not self.script_config.script.script_path.is_file()
             ):
                 return "请设置 OK-NTE 脚本路径"
-            if not str(self.script_config.Script.ConfigPath or "").strip():
+            if not str(self.script_config.script.config_path or "").strip():
                 return "请设置 OK-NTE 配置路径"
         return None
 
@@ -119,16 +119,16 @@ class OkNteExpander(UserExpander[OkNteConfig]):
                 if (
                     isinstance(entry, OkNteUserConfig)
                     and self.can_run_user(entry)
-                    and entry.Info.PlanMode != "Fixed"
+                    and entry.info.plan_mode != "Fixed"
                 ):
-                    plan_ids.add(entry.Info.PlanMode)
+                    plan_ids.add(entry.info.plan_mode)
             for plan_id in plan_ids:
                 plan = Config.PlanConfig[plan_id]
                 if not isinstance(plan, OkNtePlanConfig):
                     raise ValueError("所选计划不是 OkNte 计划表")
                 self.plan_locks.append((plan, await plan.lock_s()))
 
-        script_config_path = script_config.Script.ConfigPath
+        script_config_path = script_config.script.config_path
         if script_config_path is None:
             raise ValueError("ConfigPath未配置，请检查路径设置")
         self.script_config_path = script_config_path
@@ -136,13 +136,13 @@ class OkNteExpander(UserExpander[OkNteConfig]):
         await self._recover_previous_run()
         if self.script_config_path.exists():
             self.had_original_script_config = True
-            if script_config.Script.ConfigPathMode == "Folder":
+            if script_config.script.config_path_mode == "Folder":
                 _utils_io.commit_native_config_snapshot(
                     self.temp_path,
                     self.script_config_path,
                     script_id=script_id,
                 )
-            elif script_config.Script.ConfigPathMode == "File":
+            elif script_config.script.config_path_mode == "File":
                 self.temp_path.mkdir(parents=True, exist_ok=True)
                 backup_file = self.temp_path / "config.temp"
                 shutil.copy(self.script_config_path, backup_file)
@@ -164,7 +164,7 @@ class OkNteExpander(UserExpander[OkNteConfig]):
 
         with suppress(Exception):
             archive_native_backup(
-                self.script_config_path, script_config.Script.ConfigPathMode
+                self.script_config_path, script_config.script.config_path_mode
             )
         self._prepared = True
 
@@ -218,7 +218,7 @@ class OkNteExpander(UserExpander[OkNteConfig]):
         self._recover_config_snapshot(
             self.temp_path,
             self.script_config_path,
-            file_mode=self.script_config.Script.ConfigPathMode == "File",
+            file_mode=self.script_config.script.config_path_mode == "File",
         )
 
     def _recover_config_snapshot(
@@ -307,7 +307,7 @@ class OkNteExpander(UserExpander[OkNteConfig]):
             if self._keep_script_config_changes():
                 _utils_io.clear_native_config_snapshot(self.temp_path)
                 return
-            file_mode = self.script_config.Script.ConfigPathMode == "File"
+            file_mode = self.script_config.script.config_path_mode == "File"
             if not self.had_original_script_config:
                 self._recover_config_snapshot(
                     self.temp_path, self.script_config_path, file_mode=file_mode
