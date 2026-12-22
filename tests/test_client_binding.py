@@ -130,11 +130,14 @@ async def test_url_reuse_existing_window_closes_only_bound_scoped_process(
             },
         )
     )
-    uid = config.users.add(OkNteUserConfig, payload={"Task": {"TaskIndex": 2}})
+    uid = config.users.add(
+        OkNteUserConfig, payload={"Task": {"TaskIndex": 2, "ExitOnFinish": False}}
+    )
     await config.users.commit()
     _, script, user = await create_runtime_tree(
         script_id=str(uuid4()), user_id=str(uid)
     )
+    await script.set_current_index(0)
     worker = build_worker(AutoProxyTask, script, user, config, config.users[uid])
     assert await worker.check() is None
     await worker.prepare()
@@ -182,6 +185,129 @@ async def test_url_reuse_existing_window_closes_only_bound_scoped_process(
         kill_by_path.assert_not_awaited()
     finally:
         process_manager.current_process_scope.reset(token)
+
+
+@pytest.mark.parametrize(
+    ("close_on_finish", "run_complete", "expect_closed"),
+    [
+        pytest.param(False, True, False, id="success-keep-game"),
+        pytest.param(True, True, True, id="success-close-game"),
+        pytest.param(False, False, True, id="failed-or-cancelled-close-game"),
+    ],
+)
+async def test_url_cold_launch_respects_close_on_finish_across_task_scope(
+    tmp_path, monkeypatch, close_on_finish, run_complete, expect_closed
+):
+    import time
+
+    from app.utils.common.process import manager as process_manager
+    from app.utils.common.process.scope import TaskProcessScope, current_process_scope
+
+    class _FakeLaunchedProcess:
+        def __init__(self, pid: int, name: str, create_time: float):
+            self.pid = pid
+            self._name = name
+            self._create_time = create_time
+            self._running = True
+            self.terminated = 0
+            self.killed = 0
+
+        def as_dict(self, *, attrs):
+            values = {"name": self._name, "create_time": self._create_time}
+            return {attr: values[attr] for attr in attrs}
+
+        def is_running(self) -> bool:
+            return self._running
+
+        def terminate(self) -> None:
+            self.terminated += 1
+            self._running = False
+
+        def kill(self) -> None:
+            self.killed += 1
+            self._running = False
+
+        def wait(self, timeout=None) -> int:
+            return 0
+
+    exe = tmp_path / "ok-nte.exe"
+    log = tmp_path / "runtime.log"
+    exe.touch()
+    log.touch()
+    config = await activate_config(
+        OkNteConfig(
+            Info={"RootPath": tmp_path},
+            Script={"ScriptPath": exe, "ConfigPath": tmp_path, "LogPath": log},
+            Game={
+                "Enabled": True,
+                "Type": "URL",
+                "URL": "nte://launch",
+                "ProcessName": "HTGame.exe",
+                "LaunchBeforeTask": True,
+                "CloseOnFinish": close_on_finish,
+            },
+        )
+    )
+    uid = config.users.add(
+        OkNteUserConfig, payload={"Task": {"TaskIndex": 2, "ExitOnFinish": False}}
+    )
+    await config.users.commit()
+    _, script, user = await create_runtime_tree(
+        script_id=str(uuid4()), user_id=str(uid)
+    )
+    await script.set_current_index(0)
+    worker = build_worker(AutoProxyTask, script, user, config, config.users[uid])
+    assert await worker.check() is None
+    await worker.prepare()
+
+    launched: list[_FakeLaunchedProcess] = []
+
+    async def fake_open_protocol(url: str) -> None:
+        assert url == "nte://launch"
+        launched.append(_FakeLaunchedProcess(3003, "HTGame.exe", time.time()))
+
+    monkeypatch.setattr(
+        process_manager.process_platform.platform_process,
+        "create_task_job",
+        lambda: None,
+    )
+    monkeypatch.setattr(
+        process_manager.process_platform.platform_process,
+        "open_protocol",
+        fake_open_protocol,
+    )
+    monkeypatch.setattr(auto_proxy, "has_process_window", AsyncMock(return_value=False))
+    monkeypatch.setattr(
+        auto_proxy, "wait_process_window_ready", AsyncMock(return_value=True)
+    )
+    monkeypatch.setattr(process_manager.psutil, "process_iter", lambda: list(launched))
+    monkeypatch.setattr(process_manager, "process_in_scope", lambda pid: pid == 3003)
+    monkeypatch.setattr(worker, "_kill_oknte_process", AsyncMock(return_value=True))
+
+    scope = TaskProcessScope()
+    token = current_process_scope.set(scope)
+    try:
+        await worker._mas_launch_game_before_task()
+        assert len(launched) == 1
+        proc = launched[0]
+        assert worker.game_manager is not None
+        assert worker.game_manager.target_process is proc
+        assert current_process_scope.get() is scope
+
+        worker.run_complete = run_complete
+        await worker.finish()
+    finally:
+        try:
+            await scope.force_close()
+        finally:
+            current_process_scope.reset(token)
+
+    assert (proc.terminated + proc.killed > 0) is expect_closed
+    if expect_closed:
+        assert proc.terminated == 1
+        assert proc.killed == 0
+    else:
+        assert proc.is_running()
 
 
 async def test_client_options_and_account_inheritance():

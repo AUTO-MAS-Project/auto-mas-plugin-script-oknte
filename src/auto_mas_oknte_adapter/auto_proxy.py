@@ -76,7 +76,10 @@ from auto_mas_core.host.utils_common_process_manager import (
     has_process_window,
     wait_process_window_ready,
 )
-from auto_mas_core.host.utils_common_process_scope import detached_process_context
+from auto_mas_core.host.utils_common_process_scope import (
+    current_process_scope,
+    detached_process_context,
+)
 
 from . import push_log as _push_log
 from .config import OkNteConfig, OkNtePlanConfig, OkNteUserConfig
@@ -1302,10 +1305,17 @@ class AutoProxyTask(AutoProxyWorker):
                 await self._note_launch_arguments_skipped()
                 return
             point(self, "start_game")
-            await self.game_manager.open_protocol(
-                game_url,
-                ProcessInfo(name=game_process_name),
-            )
+            # ProcessManager.open_protocol 内部 search_process 默认 owned=True，会把冷启动的
+            # 游戏纳入 TaskProcessScope 并在任务正常退出时由 scope.force_close() 强制清理；
+            # 脱离作用域保留 game_manager 显式跟踪，使正常成功遵循 CloseOnFinish，异常/取消由收尾关闭。
+            scope_token = current_process_scope.set(None)
+            try:
+                await self.game_manager.open_protocol(
+                    game_url,
+                    ProcessInfo(name=game_process_name),
+                )
+            finally:
+                current_process_scope.reset(scope_token)
             await wait_process_window_ready(
                 ProcessInfo(name=game_process_name),
                 max(int(self.script_config.game_options.wait_time), 0),
