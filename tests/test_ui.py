@@ -155,6 +155,20 @@ async def test_i18n_catalogs_load_with_identical_nonempty_keys(tmp_path):
         }
 
 
+@pytest.mark.asyncio
+async def test_account_tags_show_last_task():
+    from auto_mas_oknte_adapter.config import OkNteUserConfig
+    from tests.support import activate_config
+
+    user = await activate_config(OkNteUserConfig())
+    tags = user.compute_tags()
+    assert [tag.text for tag in tags[:2]] == ["上次：未运行", "任务：未知"]
+
+    previous = await activate_config(OkNteUserConfig(data={"last_task_index": 2}))
+    task = previous.compute_tags()[1]
+    assert (task.text, task.color) == ("任务：日常任务", "orange")
+
+
 @pytest.fixture
 async def editor(monkeypatch, isolated_host):
     from auto_mas_oknte_adapter.config import OkNteConfig, OkNtePlanConfig
