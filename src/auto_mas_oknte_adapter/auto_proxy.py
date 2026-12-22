@@ -688,7 +688,7 @@ class AutoProxyTask(AutoProxyWorker):
                 return "请设置异环启动器路径"
         if (
             self.script_config.game_options.enabled
-            and self.script_config.game_options.type == "url"
+            and self.script_config.game_options.type == "URL"
             and self.script_config.game_options.launch_before_task
         ):
             if not str(self.script_config.game_options.url or "").strip():
@@ -1089,11 +1089,16 @@ class AutoProxyTask(AutoProxyWorker):
         launch_mode = str(
             self.script_config.game_options.launch_mode or "Autoplay"
         ).strip()
-        return [
+        lines = [
             f"[游戏配置] 账号: {self.cur_user_item.name}",
             f"  启用游戏配置: {_yes_no(bool(self.script_config.game_options.enabled))}",
             f"  任务前启动游戏: {_yes_no(bool(self.script_config.game_options.launch_before_task))}",
             f"  任务后关闭游戏: {_yes_no(bool(self.script_config.game_options.close_on_finish))}",
+        ]
+        if self.script_config.game_options.type == "URL":
+            return [*lines, "  启动方式: URL 协议"]
+        return [
+            *lines,
             f"  启动方式: {_LAUNCH_MODE_LABELS.get(launch_mode, _LAUNCH_MODE_LABELS['Autoplay'])}",
             f"  启动参数: {game_args or '（无）'}",
         ]
@@ -1270,7 +1275,7 @@ class AutoProxyTask(AutoProxyWorker):
             await self._push_dispatch_log("游戏启动完成")
             return
 
-        if self.game_manager is not None and game_type == "url":
+        if self.game_manager is not None and game_type == "URL":
             await self._push_dispatch_log("正在通过 URL 协议启动游戏...")
             game_url = str(self.game_url or "").strip()
             game_process_name = str(self.game_process_name or "").strip()

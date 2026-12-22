@@ -1,7 +1,84 @@
-from auto_mas_core import GameEntry
-from auto_mas_core.host.config import RefField
+from unittest.mock import AsyncMock, Mock
+from uuid import uuid4
 
+import pytest
+from auto_mas_core import GameEntry
+from auto_mas_core.host.config import RefField, UiVisibility
+
+from auto_mas_oknte_adapter import auto_proxy
+from auto_mas_oknte_adapter.auto_proxy import AutoProxyTask
 from auto_mas_oknte_adapter.client_binding import AccountClientBinding, ClientBinding
+from auto_mas_oknte_adapter.config import OkNteConfig, OkNteUserConfig
+from tests.support import activate_config, build_worker, create_runtime_tree
+
+
+@pytest.mark.parametrize(
+    ("enabled", "mode", "expected"),
+    [
+        (True, "Client", UiVisibility.SHOW),
+        (True, "URL", UiVisibility.HIDE),
+        (False, "Client", UiVisibility.HIDE),
+        (False, "URL", UiVisibility.HIDE),
+    ],
+)
+async def test_client_binding_visibility(enabled, mode, expected):
+    config = await activate_config(OkNteConfig(Game={"Enabled": enabled, "Type": mode}))
+    uid = config.users.add(OkNteUserConfig)
+    await config.users.commit()
+    for entry in (config, config.users[uid]):
+        assert entry._ui_visibility("game") == expected
+        assert entry._ui_visibility("game", "game_id") == expected
+
+
+async def test_url_launch_without_client(tmp_path, monkeypatch):
+    exe = tmp_path / "ok-nte.exe"
+    log = tmp_path / "runtime.log"
+    exe.touch()
+    log.touch()
+    config = await activate_config(
+        OkNteConfig(
+            Info={"RootPath": tmp_path},
+            Script={"ScriptPath": exe, "ConfigPath": tmp_path, "LogPath": log},
+            Game={
+                "Enabled": True,
+                "Type": "URL",
+                "LaunchBeforeTask": True,
+                "CloseOnFinish": True,
+            },
+        )
+    )
+    uid = config.users.add(OkNteUserConfig, payload={"Task": {"TaskIndex": 2}})
+    await config.users.commit()
+    _, script, user = await create_runtime_tree(
+        script_id=str(uuid4()), user_id=str(uid)
+    )
+    manager = AsyncMock()
+    factory = Mock(return_value=manager)
+    monkeypatch.setattr(auto_proxy, "ClientProcess", factory)
+    worker = build_worker(AutoProxyTask, script, user, config, config.users[uid])
+    assert worker.device is None
+    factory.assert_called_once_with(device=None)
+    assert await worker.check() == "请设置异环游戏 URL"
+    config.game_options.url = "nte://launch"
+    await config.commit()
+    assert await worker.check() == "请设置异环游戏进程名称"
+    config.game_options.process_name = "HTGame.exe"
+    await config.commit()
+    assert await worker.check() is None
+    await worker.prepare()
+
+    monkeypatch.setattr(auto_proxy, "has_process_window", AsyncMock(return_value=False))
+    ready = AsyncMock()
+    monkeypatch.setattr(auto_proxy, "wait_process_window_ready", ready)
+    assert "  启动方式: URL 协议" in worker._game_config_summary_lines()
+    await worker._mas_launch_game_before_task()
+    manager.open_protocol.assert_awaited_once()
+    url, target = manager.open_protocol.await_args.args
+    assert url == "nte://launch"
+    assert target.name == "HTGame.exe"
+    ready.assert_awaited_once()
+    await worker._kill_game_process()
+    manager.kill.assert_awaited_once_with()
 
 
 async def test_client_options_and_account_inheritance():
@@ -24,17 +101,10 @@ async def test_client_options_and_account_inheritance():
 
 async def test_client_lookup_and_cleanup_share_the_device(tmp_path, monkeypatch):
     from types import SimpleNamespace
-    from unittest.mock import AsyncMock
-    from uuid import uuid4
 
-    import pytest
     from app.config import ConfigCollection, config_manager
 
-    from auto_mas_oknte_adapter import auto_proxy
-    from auto_mas_oknte_adapter.auto_proxy import AutoProxyTask
-    from auto_mas_oknte_adapter.config import OkNteConfig, OkNteUserConfig
     from auto_mas_oknte_adapter.expander import OkNteExpander
-    from tests.support import activate_config, create_runtime_tree
 
     games = ConfigCollection.build([GameEntry])
     monkeypatch.setitem(config_manager._collections, "games", games)
