@@ -81,6 +81,109 @@ async def test_url_launch_without_client(tmp_path, monkeypatch):
     manager.kill.assert_awaited_once_with()
 
 
+async def test_url_reuse_existing_window_closes_only_bound_scoped_process(
+    tmp_path, monkeypatch
+):
+    from app.utils.common.process import manager as process_manager
+
+    class _FakeProcess:
+        def __init__(self, pid: int, name: str):
+            self.pid = pid
+            self._name = name
+            self._running = True
+            self.terminated = 0
+            self.killed = 0
+
+        def as_dict(self, *, attrs):
+            values = {"name": self._name, "create_time": 1000.0}
+            return {attr: values[attr] for attr in attrs}
+
+        def is_running(self) -> bool:
+            return self._running
+
+        def terminate(self) -> None:
+            self.terminated += 1
+            self._running = False
+
+        def kill(self) -> None:
+            self.killed += 1
+            self._running = False
+
+        def wait(self, timeout=None) -> int:
+            return 0
+
+    exe = tmp_path / "ok-nte.exe"
+    log = tmp_path / "runtime.log"
+    exe.touch()
+    log.touch()
+    config = await activate_config(
+        OkNteConfig(
+            Info={"RootPath": tmp_path},
+            Script={"ScriptPath": exe, "ConfigPath": tmp_path, "LogPath": log},
+            Game={
+                "Enabled": True,
+                "Type": "URL",
+                "URL": "nte://launch",
+                "ProcessName": "HTGame.exe",
+                "LaunchBeforeTask": True,
+                "CloseOnFinish": True,
+            },
+        )
+    )
+    uid = config.users.add(OkNteUserConfig, payload={"Task": {"TaskIndex": 2}})
+    await config.users.commit()
+    _, script, user = await create_runtime_tree(
+        script_id=str(uuid4()), user_id=str(uid)
+    )
+    worker = build_worker(AutoProxyTask, script, user, config, config.users[uid])
+    assert await worker.check() is None
+    await worker.prepare()
+
+    foreign_proc = _FakeProcess(1001, "HTGame.exe")
+    session_proc = _FakeProcess(2002, "HTGame.exe")
+    other_proc = _FakeProcess(2003, "HTGame.exe")
+    scope = Mock()
+    token = process_manager.current_process_scope.set(scope)
+    try:
+        open_protocol = AsyncMock()
+        monkeypatch.setattr(
+            process_manager.process_platform.platform_process,
+            "open_protocol",
+            open_protocol,
+        )
+        monkeypatch.setattr(
+            auto_proxy, "has_process_window", AsyncMock(return_value=True)
+        )
+        monkeypatch.setattr(
+            process_manager.psutil,
+            "process_iter",
+            lambda: [foreign_proc, session_proc, other_proc],
+        )
+        monkeypatch.setattr(
+            process_manager, "process_in_scope", lambda pid: pid in {2002, 2003}
+        )
+        kill_by_path = AsyncMock()
+        monkeypatch.setattr(auto_proxy.process, "kill_process", kill_by_path)
+
+        await worker._mas_launch_game_before_task()
+        open_protocol.assert_not_awaited()
+        assert worker.game_manager is not None
+        assert worker.game_manager.target_process is session_proc
+        scope.track.assert_not_called()
+
+        await worker._kill_game_process()
+        assert session_proc.terminated == 1
+        assert session_proc.killed == 0
+        assert foreign_proc.terminated == 0
+        assert foreign_proc.killed == 0
+        assert other_proc.terminated == 0
+        assert other_proc.killed == 0
+        assert worker.game_manager.target_process is None
+        kill_by_path.assert_not_awaited()
+    finally:
+        process_manager.current_process_scope.reset(token)
+
+
 async def test_client_options_and_account_inheritance():
     client = GameEntry.build(payload={"info": {"type": "client"}})
     emulator = GameEntry.build(payload={"info": {"type": "emulator"}})

@@ -1288,6 +1288,17 @@ class AutoProxyTask(AutoProxyWorker):
                     f"检测到异环客户端进程已在运行，跳过启动: {game_process_name}"
                 )
                 await self._push_dispatch_log("检测到客户端已在运行，跳过启动")
+                try:
+                    await self.game_manager.search_process(
+                        ProcessInfo(name=game_process_name),
+                        timeout_seconds=1.0,
+                        owned=False,
+                    )
+                except RuntimeError:
+                    await self.game_manager.clear()
+                    logger.warning(
+                        f"检测到异环窗口但未能绑定进程，任务结束将无法由进程管理器关闭: {game_process_name}"
+                    )
                 await self._note_launch_arguments_skipped()
                 return
             point(self, "start_game")
