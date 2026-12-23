@@ -98,7 +98,9 @@ class OkNteUserConfig(UserEntry):
         script = self.parent.parent if self.parent is not None else None
         return (
             UiVisibility.SHOW
-            if script is not None and script.game_options.enabled
+            if script is not None
+            and script.game_options.enabled
+            and script.game_options.type == "Client"
             else UiVisibility.HIDE
         )
 

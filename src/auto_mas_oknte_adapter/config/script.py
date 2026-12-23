@@ -139,7 +139,9 @@ class OkNteConfig(ScriptEntry):
         ClientBinding,
         ui(
             visibility=lambda entry: (
-                UiVisibility.SHOW if entry.game_options.enabled else UiVisibility.HIDE
+                UiVisibility.SHOW
+                if entry.game_options.enabled and entry.game_options.type == "Client"
+                else UiVisibility.HIDE
             )
         ),
     ] = Field(default_factory=ClientBinding)
