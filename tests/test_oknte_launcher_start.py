@@ -9,6 +9,11 @@ from auto_mas_oknte_adapter.tools import launcher_start
 
 _ACTION_BOX = (1500, 920, 260, 60)
 _DOWNLOAD_STATUS_BOX = (200, 1000, 800, 30)
+_TITLE_BOX = (780, 320, 360, 40)
+_BUTTON_BOX = (1040, 490, 100, 40)
+_LEFT_BOX = (780, 490, 100, 40)
+_NEWS_BOX = (100, 510, 300, 40)
+_START = ("开始游戏", _ACTION_BOX)
 
 
 def _patch_launcher_env(
@@ -39,7 +44,7 @@ def _patch_launcher_env(
         consumed = frames[min(index["value"] - 1, len(frames) - 1)][1]
         label = next((text for text, item_box in consumed if item_box == box), "")
         clicks.append((label, box))
-        if "开始游戏" in label and game_ready_after_start_click:
+        if "".join(label.split()) == "开始游戏" and game_ready_after_start_click:
             game_ready["value"] = True
 
     monkeypatch.setattr(launcher_start, "IS_WINDOWS", True)
@@ -165,3 +170,139 @@ def test_launch_timeout_does_not_inherit_update_deadline(monkeypatch):
         launcher_start.start_game_via_launcher(Path("NTEGame.exe"))
     assert [label for label, _ in clicks] == ["版本校验", "开始游戏"]
     assert clock["now"] < 120.0
+
+
+def test_upgrade_requires_dialog_context_and_clicks_only_once(monkeypatch):
+    button = ("立即 体验", _BUTTON_BOX)
+    title = ("全新 启动器现已推出", _TITLE_BOX)
+    frames = [
+        (0, [("立即体验", _LEFT_BOX), ("全新启动器", _NEWS_BOX)]),
+        (2, [title, ("立即体验", _NEWS_BOX), ("点击立即体验", _BUTTON_BOX), _START]),
+        (2, [title, button, _START]),
+        (2, [title, button, _START]),
+        (2, [_START]),
+    ]
+    clicks, _, _ = _patch_launcher_env(monkeypatch, frames=frames)
+    assert launcher_start.start_game_via_launcher(Path("NTEGame.exe"))
+    assert clicks == [button, _START]
+
+
+@pytest.mark.parametrize("message", ["更新 已完成，请重启", "请重新 启动游戏！"])
+def test_restart_waits_for_dialog_confirm_before_reacquiring(monkeypatch, message):
+    confirm = ("确 定", _BUTTON_BOX)
+    context = [(message, _TITLE_BOX), ("提示", (920, 250, 80, 30)), _START]
+    frames = [
+        (0, [(message, _NEWS_BOX), confirm]),
+        (2, [*context, ("确定", _NEWS_BOX), ("忽略", _LEFT_BOX)]),
+        (2, [*context, ("确定", _LEFT_BOX), confirm]),
+        (2, [_START]),
+    ]
+    clicks, _, _ = _patch_launcher_env(monkeypatch, frames=frames)
+    activated = []
+    handles = iter([1001, 1002])
+    monkeypatch.setattr(
+        launcher_start, "_wait_launcher_hwnd", lambda *a, **kw: next(handles)
+    )
+    monkeypatch.setattr(launcher_start, "_activate_window", activated.append)
+    assert launcher_start.start_game_via_launcher(Path("NTEGame.exe"))
+    assert activated == [1001, 1002]
+    assert clicks == [confirm, _START]
+
+
+@pytest.mark.parametrize("label", ["确 定", "忽 略"])
+def test_prompt_blocks_start_and_prefers_rightmost_confirm(monkeypatch, label):
+    title = ("提 示", _TITLE_BOX)
+    button = (label, _BUTTON_BOX)
+    frames = [
+        (0, [("提示", _NEWS_BOX), ("温馨提示", _TITLE_BOX), button]),
+        (
+            2,
+            [
+                title,
+                ("确定", _NEWS_BOX),
+                ("请确定", _LEFT_BOX),
+                ("忽略此项", _BUTTON_BOX),
+                _START,
+            ],
+        ),
+        (2, [title, ("忽略", (700, 490, 80, 40)), (label, _LEFT_BOX), button, _START]),
+        (2, [_START]),
+    ]
+    clicks, _, _ = _patch_launcher_env(monkeypatch, frames=frames)
+    assert launcher_start.start_game_via_launcher(Path("NTEGame.exe"))
+    assert clicks == [button, _START]
+
+
+@pytest.mark.parametrize(
+    "state", [("暂停 下载", _ACTION_BOX), ("资源 下载 中", _DOWNLOAD_STATUS_BOX)]
+)
+def test_download_uses_only_bar_progress_for_stall(monkeypatch, state):
+    frames = [
+        (
+            step,
+            [
+                state,
+                (f"剩余 00:{index:02} 12 mb/s", _DOWNLOAD_STATUS_BOX),
+                (f"{index}%", _NEWS_BOX),
+            ],
+        )
+        for index, step in enumerate([0, 100, 100, 100])
+    ]
+    _, _, clock = _patch_launcher_env(monkeypatch, frames=frames)
+    with pytest.raises(RuntimeError, match="下载长时间无进展"):
+        launcher_start.start_game_via_launcher(Path("NTEGame.exe"))
+    assert clock["now"] == 300
+
+
+def test_progress_number_before_countdown_and_spaced_colon_handling():
+    base = launcher_start._download_progress_texts(
+        [("总计 200 mb 已下载 100 00:40:45", _DOWNLOAD_STATUS_BOX)]
+    )
+    spaced = launcher_start._download_progress_texts(
+        [("总计 200 mb 已下载 100 00 : 41", _DOWNLOAD_STATUS_BOX)]
+    )
+    fullwidth = launcher_start._download_progress_texts(
+        [("总计 200 mb 已下载 100 00：40", _DOWNLOAD_STATUS_BOX)]
+    )
+    advanced = launcher_start._download_progress_texts(
+        [("总计 200 mb 已下载 101 00:40:45", _DOWNLOAD_STATUS_BOX)]
+    )
+    assert base == spaced == fullwidth
+    assert advanced != base
+
+
+def test_split_download_progress_prevents_stall(monkeypatch):
+    frames = [
+        (step, [("下载中", _DOWNLOAD_STATUS_BOX), (progress, (1100, 990, 100, 30))])
+        for step, progress in [(0, "10 mb"), (200, "20 mb"), (200, "30 mb")]
+    ]
+    clicks, _, _ = _patch_launcher_env(monkeypatch, frames=[*frames, (2, [_START])])
+    assert launcher_start.start_game_via_launcher(Path("NTEGame.exe"))
+    assert clicks == [_START]
+
+
+def test_news_and_long_labels_do_not_extend_initial_timeout(monkeypatch):
+    noise = [
+        ("下载中 88%", _NEWS_BOX),
+        ("暂停下载", _DOWNLOAD_STATUS_BOX),
+        ("如何暂停下载", _ACTION_BOX),
+        ("正在更新公告", _ACTION_BOX),
+        ("版本更新", _ACTION_BOX),
+        ("版本校验失败", _ACTION_BOX),
+        ("开始游戏指南", _ACTION_BOX),
+        ("开始游戏", _NEWS_BOX),
+    ]
+    clicks, _, clock = _patch_launcher_env(monkeypatch, frames=[(0, noise)])
+    with pytest.raises(RuntimeError, match="等待异环游戏窗口超时"):
+        launcher_start.start_game_via_launcher(Path("NTEGame.exe"))
+    assert not clicks
+    assert clock["now"] == launcher_start._FIND_BUTTON_TIMEOUT
+
+
+def test_spaced_action_labels_and_preparing_priority(monkeypatch):
+    update = ("更 新", _ACTION_BOX)
+    start = ("开 始\t游戏", _ACTION_BOX)
+    frames = [(0, [update]), (16, [("正在 更新", _ACTION_BOX), _START]), (2, [start])]
+    clicks, _, _ = _patch_launcher_env(monkeypatch, frames=frames)
+    assert launcher_start.start_game_via_launcher(Path("NTEGame.exe"))
+    assert clicks == [update, start]
