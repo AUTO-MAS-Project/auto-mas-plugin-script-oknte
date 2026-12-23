@@ -302,7 +302,7 @@ class OkNteUserConfig(UserEntry):
             }
         )
         last_task_index = int(self.data.last_task_index or 0)
-        task_label = self.OKNTE_TASK_BOOK.get(last_task_index, "未知")
+        task_label = self.oknte_task_book.get(last_task_index, "未知")
         tags.append({"text": f"任务：{task_label}", "color": "orange"})
         tags.append(_tag_remained_days(self))
         tags.append(_tag_notes(self))
