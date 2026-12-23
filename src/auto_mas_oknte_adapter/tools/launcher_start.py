@@ -93,8 +93,10 @@ _FRAME_HEIGHT = _game_window.FRAME_HEIGHT
 
 # 异常与日志里的窗口称呼
 _WINDOW_LABEL = "异环启动器窗口"
-# 主按钮位于右下角；左侧新闻可能含「更新」等文字。
+# 1080p 文字框中心范围（左、上、右、下，含边界）。隔离左侧新闻与底栏。
 _ACTION_ROI = (1240, 820, 1920, 1080)
+_DOWNLOAD_BAR_ROI = (0, 900, 1240, 1080)
+_DIALOG_BOUNDS = (480, 180, 1440, 880)
 
 # 首次找到按钮的等待；点击「开始游戏」后等游戏起窗；点「更新」后等更新完成
 _FIND_BUTTON_TIMEOUT = 120
@@ -109,21 +111,18 @@ _LAUNCHER_WINDOW_TIMEOUT = 120
 _LAUNCHER_RESTART_QUIET_SECONDS = 3.0
 
 # ── 启动器下载状态动态识别（基于 OCR，样本为真实下载界面）────────────────
-# 下载进行中的判定文本：底部状态行「... 下载中 0% (x/x) 当前速度 xx MB/s」
-# 与右下角「暂停下载」按钮（该按钮仅在下载进行中存在）
-_DOWNLOAD_STATE_TEXTS = ("下载中", "暂停下载")
 # 右下角动作区可点击的更新/校验按钮文本（点击「版本校验」后会变为「正在校验」
 # 或「正在更新」并触发下载，与「更新」走同一等待与补点流程）
 _UPDATE_BUTTON_TEXTS = ("更新", "版本校验")
 # 右下角动作区的校验/更新过渡忙碌态：无百分比/速度文本，不能走下载进度停滞检测，
-# 且必须优先于 _UPDATE_BUTTON_TEXTS 判定，防止「正在更新」被子串误判为可点击的「更新」
+# 且必须优先于可点击按钮判定。
 _PREPARING_STATE_TEXTS = ("正在校验", "正在更新")
 # 下载进度相关文本特征：用于构造「下载进度签名」，只看百分比/体积/速度，
 # 避免首页横幅轮播等无关界面变化干扰卡死判定；「剩余时间」本身不是进度，
 # 不能单独作为签名输入。
 _DOWNLOAD_PROGRESS_TOKENS = ("%", "MB", "GB", "KB")
 # 进度签名剥离模式：剥离「00:40:45」/「40:45」形态的计时文本（至少一组冒号）
-_ELAPSED_TIME_PATTERN = re.compile(r"\d{1,}:\d{2}(?::\d{2})*")
+_ELAPSED_TIME_PATTERN = re.compile(r"\d{1,}\s*[:：]\s*\d{2}(?:\s*[:：]\s*\d{2})*")
 # 检测到下载态时每次顺延的等待宽限（下载 UI 持续存在就持续等，等效不设总时限）
 _UPDATE_ACTIVE_GRACE_SECONDS = 600.0
 # 下载进度签名持续无变化的时长上限：百分比/体积/速度长时间不动视为下载卡死
@@ -275,31 +274,39 @@ def _click_box(
 # ── OCR 文本判定辅助 ─────────────────────────────────────────────────────
 
 
+def _normalize_text(text: str) -> str:
+    return "".join(text.split())
+
+
+def _center_in_bounds(box: _tool_ocr.Box, bounds: tuple[int, int, int, int]) -> bool:
+    x, y, width, height = box
+    left, top, right, bottom = bounds
+    return left <= x + width / 2 <= right and top <= y + height / 2 <= bottom
+
+
+def _items_in_bounds(
+    items: list[_tool_ocr.OCRItem], bounds: tuple[int, int, int, int]
+) -> list[_tool_ocr.OCRItem]:
+    return [
+        (_normalize_text(text), box)
+        for text, box in items
+        if _center_in_bounds(box, bounds)
+    ]
+
+
 def _find_matched_text(
     items: list[_tool_ocr.OCRItem], keywords: tuple[str, ...]
-) -> tuple[str, _tool_ocr.Box] | None:
-    for text, box in items:
-        for keyword in keywords:
-            if keyword in text:
-                return keyword, box
-    return None
+) -> _tool_ocr.OCRItem | None:
+    return next((item for item in items if item[0] in keywords), None)
 
 
-def _find_text(
-    items: list[_tool_ocr.OCRItem], keywords: tuple[str, ...]
-) -> _tool_ocr.Box | None:
-    matched = _find_matched_text(items, keywords)
-    return None if matched is None else matched[1]
-
-
-def _action_items(items: list[_tool_ocr.OCRItem]) -> list[_tool_ocr.OCRItem]:
-    """只保留文字框中心在启动器主按钮区域内的识别结果。"""
-    left, top, right, bottom = _ACTION_ROI
-    return [
-        (text, (x, y, width, height))
-        for text, (x, y, width, height) in items
-        if left <= x + width / 2 <= right and top <= y + height / 2 <= bottom
-    ]
+def _find_button(items: list[_tool_ocr.OCRItem], label: str) -> _tool_ocr.Box | None:
+    """从区域内已归一化的文字中选取最靠右的同名按钮。"""
+    return max(
+        (box for text, box in items if text == label),
+        key=lambda box: box[0] + box[2] / 2,
+        default=None,
+    )
 
 
 # ── 游戏画面维护检测（公告通道的兜底）────────────────────────────────────
@@ -400,9 +407,13 @@ def _download_progress_texts(items: list[_tool_ocr.OCRItem]) -> tuple[str, ...]:
     计时的条目不命中进度 token，因此不会让倒计时独自续命卡死计时器。
     """
     texts = []
-    for text, _ in items:
+    for text, box in items:
+        if not _center_in_bounds(box, _DOWNLOAD_BAR_ROI):
+            continue
+        # 先剥离计时，避免去空白后将前面的进度数字并入时间。
+        text = _normalize_text(_ELAPSED_TIME_PATTERN.sub("", text.upper()))
         if any(token in text for token in _DOWNLOAD_PROGRESS_TOKENS):
-            texts.append(_ELAPSED_TIME_PATTERN.sub("", text))
+            texts.append(text)
     return tuple(texts)
 
 
@@ -637,23 +648,30 @@ def start_game_via_launcher(
             now = time.monotonic()
 
             # 弹窗一：全新启动器推送 → 点「立即体验」升级启动器
-            upgrade_box = _find_text(items, ("立即体验",))
-            if upgrade_box is not None and not launcher_upgrade_clicked:
-                on_log(
-                    "检测到「全新启动器现已推出」弹窗，点击「立即体验」升级启动器..."
-                )
-                _click_box(hwnd, upgrade_box, after_sleep=3, stop_event=stop_event)
-                launcher_upgrade_clicked = True
-                deadline = max(deadline, now + _UPDATE_TIMEOUT)
-                # 弹窗路径不经过下方「离开忙碌态」出口：忙碌基准就地清掉
-                busy_since = None
-                preparing_state = None
-                _pause(2, stop_event)
+            dialog = _items_in_bounds(items, _DIALOG_BOUNDS)
+            if any("全新启动器" in text for text, _ in dialog):
+                upgrade_box = _find_button(dialog, "立即体验")
+                if not launcher_upgrade_clicked and upgrade_box is not None:
+                    on_log(
+                        "检测到「全新启动器现已推出」弹窗，点击「立即体验」升级启动器..."
+                    )
+                    _click_box(hwnd, upgrade_box, after_sleep=3, stop_event=stop_event)
+                    launcher_upgrade_clicked = True
+                    deadline = max(deadline, now + _UPDATE_TIMEOUT)
+                    # 弹窗路径不经过下方「离开忙碌态」出口：忙碌基准就地清掉
+                    busy_since = None
+                    preparing_state = None
+                    _pause(2, stop_event)
+                else:
+                    # 弹窗仍在或按钮漏识别时，不穿透点击遮罩下的主按钮。
+                    _pause(1, stop_event)
                 continue
 
             # 弹窗二：启动器更新完成 → 点「确定」重启启动器，重新等窗口
-            if _find_text(items, ("更新已完成", "重新启动游戏")) is not None:
-                confirm_box = _find_text(items, ("确定",))
+            if any(
+                "更新已完成" in text or "重新启动游戏" in text for text, _ in dialog
+            ):
+                confirm_box = _find_button(dialog, "确定")
                 if confirm_box is not None:
                     on_log("启动器更新完成，点击「确定」重启启动器...")
                     _click_box(hwnd, confirm_box, after_sleep=3, stop_event=stop_event)
@@ -688,8 +706,8 @@ def start_game_via_launcher(
             # 以遮罩覆盖启动器，此时「开始游戏」仍可被 OCR 看到，但点击落在遮罩
             # 上被吞掉：必须先点「确定」/「忽略」关掉弹窗，本轮不再处理开始/更新
             # 按钮（对齐 ok-nte 上游 launcher_popup_close 的防护顺序）
-            if any(text.strip() == "提示" for text, _ in items):
-                popup_box = _find_text(items, ("确定",)) or _find_text(items, ("忽略",))
+            if any(text == "提示" for text, _ in dialog):
+                popup_box = _find_button(dialog, "确定") or _find_button(dialog, "忽略")
                 if popup_box is not None:
                     on_log("检测到启动器「提示」弹窗，点击关闭...")
                     _click_box(hwnd, popup_box, after_sleep=2, stop_event=stop_event)
@@ -699,11 +717,16 @@ def start_game_via_launcher(
                     start_clicks = 0
                     last_start_click = None
                     start_click_exhausted_logged = False
-                    _pause(1, stop_event)
-                    continue
+                # 标题存在时遮罩可能仍在，即使按钮漏识别也不点击下层。
+                _pause(1, stop_event)
+                continue
 
             # 游戏下载进行中：基于下载状态动态续延等待，并以下载进度签名检测卡死
-            if _find_text(items, _DOWNLOAD_STATE_TEXTS) is not None:
+            action_items = _items_in_bounds(items, _ACTION_ROI)
+            if _find_button(action_items, "暂停下载") is not None or any(
+                "下载中" in text
+                for text, _ in _items_in_bounds(items, _DOWNLOAD_BAR_ROI)
+            ):
                 preparing_state = None
                 if update_clicked:
                     update_went_busy = True
@@ -731,11 +754,9 @@ def start_game_via_launcher(
                 _pause(2, stop_event)
                 continue
 
-            action_items = _action_items(items)
-
             # 校验/更新过渡态（「正在校验」/「正在更新」）：按钮已进入忙碌态，
             # 此时画面无百分比/速度文本，不能走下载进度停滞检测，但需动态续延等待
-            # 并标记 update_went_busy，避免「正在更新」被下方「更新」子串误补点。
+            # 并标记 update_went_busy，避免后续误补点。
             preparing_match = _find_matched_text(action_items, _PREPARING_STATE_TEXTS)
             if preparing_match is not None:
                 preparing_label, _ = preparing_match
@@ -758,7 +779,7 @@ def start_game_via_launcher(
                 _pause(2, stop_event)
                 continue
 
-            start_box = _find_text(action_items, ("开始游戏",))
+            start_box = _find_button(action_items, "开始游戏")
             update_match = (
                 None
                 if start_box
