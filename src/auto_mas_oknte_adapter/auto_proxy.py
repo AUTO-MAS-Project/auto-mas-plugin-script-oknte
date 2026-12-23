@@ -68,6 +68,7 @@ from auto_mas_core.host.utils import (
     is_process_alive,
     log_box,
     process,
+    window,
 )
 from auto_mas_core.host.utils import io as _utils_io
 from auto_mas_core.host.utils import log as _utils_log
@@ -75,6 +76,10 @@ from auto_mas_core.host.utils_common_log_patterns import match_log_signs
 from auto_mas_core.host.utils_common_process_manager import (
     has_process_window,
     wait_process_window_ready,
+)
+from auto_mas_core.host.utils_common_process_operations import (
+    iter_scoped_process_info,
+    managed_process,
 )
 from auto_mas_core.host.utils_common_process_scope import (
     current_process_scope,
@@ -170,6 +175,29 @@ def _load_nte_launcher_path(config_path: Path) -> Path | None:
 
 def _yes_no(value: bool) -> str:
     return "是" if value else "否"
+
+
+def _find_unique_visible_process(
+    process_name: str,
+) -> tuple[tuple[int, float] | None, int]:
+    """在当前目标会话查找同名且存在可见主窗口的进程，返回 ((pid, create_time) | None, 命中数)。"""
+    matches: list[tuple[int, float]] = []
+    for proc, info in iter_scoped_process_info(["name", "create_time"]):
+        if info.get("name") != process_name:
+            continue
+        created = info.get("create_time")
+        if created is None:
+            continue
+        try:
+            hwnd = window.get_main_window_handle(proc.pid)
+            if hwnd is None or not window.is_visible(hwnd):
+                continue
+        except Exception:
+            continue
+        matches.append((proc.pid, float(created)))
+    if len(matches) != 1:
+        return None, len(matches)
+    return matches[0], 1
 
 
 # 对齐 MaaEnd：专项内置致命日志片段（非账号 Success/Error 配置）；`Script.error_log` 仅追加补充子串
@@ -582,6 +610,7 @@ class AutoProxyTask(AutoProxyWorker):
             else None
         )
         self._launched_client: tuple[Path, float] | None = None
+        self._bound_url_game: tuple[int, float] | None = None
         self.push_log: list[tuple] = []
         self.push_log_mode: str = "汇总"
         self.maintenance_skipped = False
@@ -1155,6 +1184,82 @@ class AutoProxyTask(AutoProxyWorker):
             return _load_nte_launcher_path(self.script_config_path)
         return None
 
+    async def _bind_existing_url_game_process(
+        self, process_name: str | None = None
+    ) -> bool:
+        """在当前目标会话识别唯一的可见异环窗口并绑定进程身份（不启动、不入任务作用域）。"""
+        self._bound_url_game = None
+        if self.game_manager is None:
+            return False
+        await self.game_manager.clear()
+        game_process_name = str(
+            process_name
+            if process_name is not None
+            else (
+                getattr(self, "game_process_name", None)
+                or self.script_config.game_options.process_name
+                or ""
+            )
+        ).strip()
+        if not game_process_name:
+            logger.warning(
+                "未设置异环游戏进程名称，无法绑定已有窗口，任务结束后将不关闭游戏"
+            )
+            return False
+
+        match, count = await asyncio.to_thread(
+            _find_unique_visible_process, game_process_name
+        )
+        if match is None:
+            if count > 1:
+                logger.warning(
+                    f"当前会话检测到 {count} 个同名可见异环窗口，无法唯一确认目标进程，任务结束后将不关闭游戏: {game_process_name}"
+                )
+            else:
+                logger.info(
+                    f"当前会话未检测到可见的异环游戏窗口，任务结束后将不关闭游戏: {game_process_name}"
+                )
+            return False
+
+        pid, create_time = match
+        try:
+            await self.game_manager.search_process(
+                ProcessInfo(pid=pid, name=game_process_name),
+                timeout_seconds=1.0,
+                min_create_time=create_time,
+                owned=False,
+            )
+        except RuntimeError:
+            await self.game_manager.clear()
+            logger.warning(
+                f"检测到异环窗口但未能绑定进程，任务结束后将不关闭游戏: {game_process_name} (PID={pid})"
+            )
+            return False
+
+        self._bound_url_game = (pid, create_time)
+        logger.info(
+            f"已绑定当前会话的异环游戏进程用于收尾管理: {game_process_name} (PID={pid})"
+        )
+        return True
+
+    async def _should_kill_bound_url_game(self) -> bool:
+        """校验复用绑定的 URL 游戏进程仍是原进程且属于当前会话；非复用路径直接放行。"""
+        if self._bound_url_game is None:
+            return True
+        pid, expected_create_time = self._bound_url_game
+        try:
+            current = await asyncio.to_thread(
+                managed_process, pid, expected_create_time=expected_create_time
+            )
+        except ProcessLookupError:
+            current = None
+        if current is None:
+            logger.info(f"已绑定的异环进程已退出或进程身份已变化，跳过关闭: PID={pid}")
+            if self.game_manager is not None:
+                await self.game_manager.clear()
+            return False
+        return True
+
     async def _mas_launch_game_before_task(self) -> None:
         """MAS 接管启动游戏，并将各步骤写入调度台日志。"""
 
@@ -1279,6 +1384,7 @@ class AutoProxyTask(AutoProxyWorker):
             return
 
         if self.game_manager is not None and game_type == "URL":
+            self._bound_url_game = None
             await self._push_dispatch_log("正在通过 URL 协议启动游戏...")
             game_url = str(self.game_url or "").strip()
             game_process_name = str(self.game_process_name or "").strip()
@@ -1291,19 +1397,10 @@ class AutoProxyTask(AutoProxyWorker):
                     f"检测到异环客户端进程已在运行，跳过启动: {game_process_name}"
                 )
                 await self._push_dispatch_log("检测到客户端已在运行，跳过启动")
-                try:
-                    await self.game_manager.search_process(
-                        ProcessInfo(name=game_process_name),
-                        timeout_seconds=1.0,
-                        owned=False,
-                    )
-                except RuntimeError:
-                    await self.game_manager.clear()
-                    logger.warning(
-                        f"检测到异环窗口但未能绑定进程，任务结束将无法由进程管理器关闭: {game_process_name}"
-                    )
+                await self._bind_existing_url_game_process(game_process_name)
                 await self._note_launch_arguments_skipped()
                 return
+            await self.game_manager.clear()
             point(self, "start_game")
             # ProcessManager.open_protocol 内部 search_process 默认 owned=True，会把冷启动的
             # 游戏纳入 TaskProcessScope 并在任务正常退出时由 scope.force_close() 强制清理；
@@ -1593,6 +1690,13 @@ class AutoProxyTask(AutoProxyWorker):
                     else:
                         await self.cur_user_item.set_state(status="异常")
                     continue
+            elif (
+                self.script_config.game_options.enabled
+                and self.script_config.game_options.type == "URL"
+                and self.script_config.game_options.close_on_finish
+                and (self.game_manager is not None)
+            ):
+                await self._bind_existing_url_game_process()
 
             # 游戏窗口已就绪时先做画面维护检测（公告通道覆盖启动前，这里兜底
             # 「公告未覆盖但维护弹窗已出现」的场景）：命中即跳过当前账号；
@@ -2139,11 +2243,14 @@ class AutoProxyTask(AutoProxyWorker):
             try:
                 point(self, "stop_game")
                 if self._launched_client is None:
-                    await self.game_manager.kill()
+                    if await self._should_kill_bound_url_game():
+                        await self.game_manager.kill()
                 else:
                     await self.game_manager.stop_launcher_client(*self._launched_client)
             except Exception as e:
                 logger.opt(exception=True).warning(f"通过进程管理器关闭异环失败: {e}")
+            finally:
+                self._bound_url_game = None
         try:
             if game_type == "Client":
                 # 明确关闭游戏时也清理启动器，包括由本体启动且未开启托管的情况。
