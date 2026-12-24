@@ -98,7 +98,9 @@ class OkNteUserConfig(UserEntry):
         script = self.parent.parent if self.parent is not None else None
         return (
             UiVisibility.SHOW
-            if script is not None and script.game_options.enabled
+            if script is not None
+            and script.game_options.enabled
+            and script.game_options.type == "Client"
             else UiVisibility.HIDE
         )
 
@@ -302,7 +304,7 @@ class OkNteUserConfig(UserEntry):
             }
         )
         last_task_index = int(self.data.last_task_index or 0)
-        task_label = self.OKNTE_TASK_BOOK.get(last_task_index, "未知")
+        task_label = self.oknte_task_book.get(last_task_index, "未知")
         tags.append({"text": f"任务：{task_label}", "color": "orange"})
         tags.append(_tag_remained_days(self))
         tags.append(_tag_notes(self))
