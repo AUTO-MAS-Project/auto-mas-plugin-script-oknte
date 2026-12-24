@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { usePanel, type PluginPanelContext } from '@auto-mas/host'
 import ScriptPanel from '../features/script/ScriptPanel.vue'
 import { translateEditorLabel } from '../shared/editorLabels'
@@ -6,13 +7,17 @@ import { translateEditorLabel } from '../shared/editorLabels'
 const props = defineProps<{ panel: PluginPanelContext }>()
 const panel = usePanel(props.panel)
 const t = (key: string, params?: Record<string, string>) => translateEditorLabel(panel, key, params)
+const showPathHint = computed(() => {
+  const game = panel.values.value.game_options
+  return game?.enabled === true && game.type === 'Client'
+})
 const gameExe = String.raw`Client\WindowsNoEditor\HT\Binaries\Win64\HTGame.exe`
 const launcherExe = String.raw`NTELauncher\NTEGame.exe`
 </script>
 
 <template>
   <div class="oknte-page">
-    <a-alert type="info" show-icon :message="t('script.pcPathsTitle')">
+    <a-alert v-if="showPathHint" type="info" show-icon :message="t('script.pcPathsTitle')">
       <template #description>
         <ul class="oknte-path-hints">
           <li>
