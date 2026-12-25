@@ -20,6 +20,7 @@ from app.plugin.calls import CallGate
 from app.plugin.frontend import MountedFrontend
 from app.plugin.http import HttpRegistry
 from app.plugin.runtime.icon import read_package_icon
+from app.plugin.runtime.markers import detect_plugin_marker
 from app.plugin.runtime.metadata import parse_to_plugin_meta, parse_to_plugin_record
 from app.plugin.types import PluginState
 from fastapi import FastAPI
@@ -476,10 +477,15 @@ def test_wheel_contains_ui_locales_and_icon(monkeypatch, tmp_path):
             "de_DE",
             "sv_SE",
         }
+        dist_info = tmp_path / Path(metadata).parent.name
+        dist_info.mkdir()
+        (dist_info / "METADATA").write_bytes(archive.read(metadata))
+        marker = detect_plugin_marker(dist_info)
+        assert marker is not None and marker.source == "installed"
         record = parse_to_plugin_record(
             metadata_msg,
             import_name=MODULE,
-            source="installed",
+            marker=marker,
         )
         assert record is not None and record.info.plugin_name == NAME
         core_requirements = [
