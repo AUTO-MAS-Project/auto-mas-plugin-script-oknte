@@ -294,6 +294,34 @@ def _items_in_bounds(
     ]
 
 
+def _is_rtss_warning(dialog: list[_tool_ocr.OCRItem]) -> bool:
+    """只识别国服启动器已报告的兼容性提示，不把其他提示当成启动确认。"""
+    body = "".join(text.casefold() for text, _ in dialog).replace("產", "产")
+    return (
+        any(text == "提示" for text, _ in dialog)
+        and all(
+            part in body
+            for part in (
+                "检测到",
+                "msiafterburner",
+                "rtss",
+                "可能与游戏产生冲突",
+                "请关闭",
+                "后重新启动游戏",
+            )
+        )
+        and ("rtshooks64.dll" in body or "rtsshooks64.dll" in body)
+    )
+
+
+def _verify_launcher_window(hwnd: int, launcher_path: Path) -> None:
+    if not any(
+        _find_process_hwnd(path.name, exe_path=path) == hwnd
+        for path in launcher_process_paths(launcher_path)
+    ):
+        raise RuntimeError("启动器窗口已改变，未继续点击兼容性提示")
+
+
 def _find_matched_text(
     items: list[_tool_ocr.OCRItem], keywords: tuple[str, ...]
 ) -> _tool_ocr.OCRItem | None:
@@ -560,10 +588,9 @@ def start_game_via_launcher(
 
     启动器自身更新按弹窗分两级处理：「全新启动器现已推出」弹窗点「立即体验」
     升级；更新完成后「更新已完成，请重新启动游戏」弹窗点「确定」重启启动器，
-    并重新等待启动器窗口后继续走「开始游戏」流程。另有「提示」类弹窗（如检测
-    到 RTSS/微星小飞机冲突）：弹窗遮罩下「开始游戏」仍可被 OCR 看到，但点击
-    会落在遮罩上被吞掉，故每轮先点「确定」/「忽略」关掉弹窗再处理按钮（对齐
-    ok-nte 上游 launcher_popup_close 的防护顺序）。
+    并重新等待启动器窗口后继续走「开始游戏」流程。已识别的 RTSS 兼容性提示
+    在启动后仅点击一次「确定」关闭，再点击一次「开始游戏」；不自动点击「忽略」，
+    不自动确认未知提示。
 
     游戏下载进行中（「下载中」状态行 /「暂停下载」按钮）基于下载状态动态续延等待，
     下载多久等多久；同时以百分比/体积/速度构造下载进度签名，长时间无变化
@@ -605,6 +632,10 @@ def start_game_via_launcher(
         last_start_click: float | None = None
         start_click_exhausted_logged = False
         exit_wait_polls = 0
+        rtss_seen = False
+        rtss_acknowledged = False
+        rtss_retried = False
+        unknown_prompt = False
         update_clicked = False
         last_update_click: float | None = None
         update_click_retries = 0
@@ -647,8 +678,49 @@ def start_game_via_launcher(
 
             now = time.monotonic()
 
-            # 弹窗一：全新启动器推送 → 点「立即体验」升级启动器
             dialog = _items_in_bounds(items, _DIALOG_BOUNDS)
+            # RTSS 提示含「重新启动游戏」但不是启动器更新完成。
+            # 确认只关闭提示，不使用「忽略」；返回主界面后最多再次点击开始游戏一次。
+            if _is_rtss_warning(dialog):
+                rtss_seen = True
+                if rtss_retried:
+                    raise RuntimeError("RTSS 兼容性提示在重试后再次出现，请人工确认")
+                if not rtss_acknowledged and start_clicks > 0:
+                    confirm_box = _find_button(dialog, "确定")
+                    if confirm_box is not None:
+                        _verify_launcher_window(hwnd, launcher_path)
+                        on_log("检测到 RTSS 兼容性提示，点击「确定」关闭，不忽略警告")
+                        _click_box(
+                            hwnd, confirm_box, after_sleep=2, stop_event=stop_event
+                        )
+                        rtss_acknowledged = True
+                _pause(1, stop_event)
+                continue
+
+            if rtss_acknowledged:
+                # OCR 单帧漏掉标题但仍见提示内容/按钮，不能穿透遮罩。
+                popup_visible = any(
+                    text in ("提示", "确定", "忽略")
+                    or "rtss" in text.casefold()
+                    or "afterburner" in text.casefold()
+                    for text, _ in dialog
+                )
+                if not rtss_retried and not popup_visible:
+                    retry_box = _find_button(
+                        _items_in_bounds(items, _ACTION_ROI), "开始游戏"
+                    )
+                    if retry_box is not None:
+                        _verify_launcher_window(hwnd, launcher_path)
+                        on_log("兼容性提示已关闭，再次点击「开始游戏」")
+                        _click_box(
+                            hwnd, retry_box, after_sleep=3, stop_event=stop_event
+                        )
+                        rtss_retried = True
+                        deadline = max(deadline, now + _START_GAME_TIMEOUT)
+                _pause(2, stop_event)
+                continue
+
+            # 弹窗一：全新启动器推送 → 点「立即体验」升级启动器
             if any("全新启动器" in text for text, _ in dialog):
                 upgrade_box = _find_button(dialog, "立即体验")
                 if not launcher_upgrade_clicked and upgrade_box is not None:
@@ -668,9 +740,14 @@ def start_game_via_launcher(
                 continue
 
             # 弹窗二：启动器更新完成 → 点「确定」重启启动器，重新等窗口
-            if any(
-                "更新已完成" in text or "重新启动游戏" in text for text, _ in dialog
-            ):
+            restart_only = any(
+                text.rstrip("！!。") == "请重新启动游戏" for text, _ in dialog
+            ) and all(
+                text in ("提示", "确定", "忽略")
+                or text.rstrip("！!。") == "请重新启动游戏"
+                for text, _ in dialog
+            )
+            if any("更新已完成" in text for text, _ in dialog) or restart_only:
                 confirm_box = _find_button(dialog, "确定")
                 if confirm_box is not None:
                     on_log("启动器更新完成，点击「确定」重启启动器...")
@@ -702,22 +779,9 @@ def start_game_via_launcher(
                 _pause(2, stop_event)
                 continue
 
-            # 弹窗三：启动器「提示」弹窗（如检测到 RTSS/微星小飞机冲突）。弹窗
-            # 以遮罩覆盖启动器，此时「开始游戏」仍可被 OCR 看到，但点击落在遮罩
-            # 上被吞掉：必须先点「确定」/「忽略」关掉弹窗，本轮不再处理开始/更新
-            # 按钮（对齐 ok-nte 上游 launcher_popup_close 的防护顺序）
-            if any(text == "提示" for text, _ in dialog):
-                popup_box = _find_button(dialog, "确定") or _find_button(dialog, "忽略")
-                if popup_box is not None:
-                    on_log("检测到启动器「提示」弹窗，点击关闭...")
-                    _click_box(hwnd, popup_box, after_sleep=2, stop_event=stop_event)
-                    # 遮罩期「开始游戏」点击会被吞掉：关掉弹窗后重置点击计数
-                    # 与间隔，立即可重试（耗尽提示标志一并重置，恢复后再次耗尽
-                    # 仍能提示）；保留 busy_since，避免反复弹窗重置忙碌硬上限
-                    start_clicks = 0
-                    last_start_click = None
-                    start_click_exhausted_logged = False
-                # 标题存在时遮罩可能仍在，即使按钮漏识别也不点击下层。
+            # 未知「提示」可能需要人工决策；不穿透遮罩，也不自动确认。
+            unknown_prompt = any(text == "提示" for text, _ in dialog)
+            if unknown_prompt:
                 _pause(1, stop_event)
                 continue
 
@@ -878,6 +942,18 @@ def start_game_via_launcher(
         if _find_game_hwnd(client_path) is not None:
             on_log("已检测到异环游戏窗口")
             return True
+        if rtss_seen:
+            if not rtss_acknowledged:
+                raise RuntimeError(
+                    "检测到 RTSS 兼容性提示，但未能确认「确定」，请人工确认"
+                )
+            if not rtss_retried:
+                raise RuntimeError(
+                    "已确认 RTSS 提示，但未返回「开始游戏」界面，请人工确认"
+                )
+            raise RuntimeError("已确认 RTSS 提示并重试启动一次，仍未检测到游戏窗口")
+        if unknown_prompt:
+            raise RuntimeError("启动器出现未识别的提示，请人工确认")
         raise RuntimeError(
             "等待异环游戏窗口超时"
             + ("（游戏更新可能未完成，请人工确认启动器状态）" if update_clicked else "")

@@ -210,27 +210,16 @@ def test_restart_waits_for_dialog_confirm_before_reacquiring(monkeypatch, messag
 
 
 @pytest.mark.parametrize("label", ["确 定", "忽 略"])
-def test_prompt_blocks_start_and_prefers_rightmost_confirm(monkeypatch, label):
+def test_unknown_prompt_blocks_clicking_start_and_acceptance(monkeypatch, label):
     title = ("提 示", _TITLE_BOX)
     button = (label, _BUTTON_BOX)
     frames = [
-        (0, [("提示", _NEWS_BOX), ("温馨提示", _TITLE_BOX), button]),
-        (
-            2,
-            [
-                title,
-                ("确定", _NEWS_BOX),
-                ("请确定", _LEFT_BOX),
-                ("忽略此项", _BUTTON_BOX),
-                _START,
-            ],
-        ),
-        (2, [title, ("忽略", (700, 490, 80, 40)), (label, _LEFT_BOX), button, _START]),
-        (2, [_START]),
+        (0, [title, ("未知提示，请人工处理", (580, 400, 720, 40)), button, _START]),
     ]
     clicks, _, _ = _patch_launcher_env(monkeypatch, frames=frames)
-    assert launcher_start.start_game_via_launcher(Path("NTEGame.exe"))
-    assert clicks == [button, _START]
+    with pytest.raises(RuntimeError, match="未识别的提示"):
+        launcher_start.start_game_via_launcher(Path("NTEGame.exe"))
+    assert clicks == []
 
 
 @pytest.mark.parametrize(
@@ -306,3 +295,128 @@ def test_spaced_action_labels_and_preparing_priority(monkeypatch):
     clicks, _, _ = _patch_launcher_env(monkeypatch, frames=frames)
     assert launcher_start.start_game_via_launcher(Path("NTEGame.exe"))
     assert clicks == [update, start]
+
+
+# User-reported LauncherUi compatibility warning (OCR lines at 1080p).
+_RTSS_TITLE = ("提示", (900, 255, 90, 40))
+_RTSS_BODY = [
+    ("检测到MSI Afterburner/RTSS(RTSHooks64.dll)可能与游戏", (590, 345, 740, 32)),
+    ("产生冲突。请关闭MSI Afterburner/RTSS（微星小飞机）", (605, 385, 700, 32)),
+    ("后重新启动游戏。", (795, 425, 330, 32)),
+]
+_RTSS_CONFIRM = ("确定", _BUTTON_BOX)
+_RTSS_IGNORE = ("忽略", _LEFT_BOX)
+_RTSS_DIALOG = [_RTSS_TITLE, *_RTSS_BODY, _RTSS_IGNORE, _RTSS_CONFIRM, _START]
+
+
+def _rtss_flow(monkeypatch, frames, *, ready=False, hwnd=1001):
+    clicks, logs, clock = _patch_launcher_env(
+        monkeypatch, frames=frames, game_ready_after_start_click=False
+    )
+    monkeypatch.setattr(launcher_start, "_find_process_hwnd", lambda *_a, **_kw: hwnd)
+    monkeypatch.setattr(
+        launcher_start,
+        "_find_game_hwnd",
+        lambda *_a, **_kw: 2002 if ready and clicks.count(_START) == 2 else None,
+    )
+    handles = []
+    monkeypatch.setattr(
+        launcher_start,
+        "_wait_launcher_hwnd",
+        lambda *_a, **_kw: handles.append(1001) or 1001,
+    )
+    return clicks, logs, clock, handles
+
+
+def test_rtss_acknowledge_then_retry_start_not_update_restart(monkeypatch):
+    clicks, logs, _, handles = _rtss_flow(
+        monkeypatch, [(0, [_START]), (2, _RTSS_DIALOG), (2, [_START])], ready=True
+    )
+    assert launcher_start.start_game_via_launcher(
+        Path("NTEGame.exe"), on_log=logs.append
+    )
+    assert clicks == [_START, _RTSS_CONFIRM, _START]
+    assert handles == [1001]
+    assert not any("启动器更新完成" in line for line in logs)
+
+
+def test_rtss_warning_reappears_after_retry_stops(monkeypatch):
+    clicks, _, _, _ = _rtss_flow(
+        monkeypatch,
+        [(0, [_START]), (2, _RTSS_DIALOG), (2, [_START]), (2, _RTSS_DIALOG)],
+    )
+    with pytest.raises(RuntimeError, match="RTSS.*再次"):
+        launcher_start.start_game_via_launcher(Path("NTEGame.exe"))
+    assert clicks == [_START, _RTSS_CONFIRM, _START]
+
+
+def test_rtss_only_ignore_button_does_not_accept(monkeypatch):
+    dialog = [item for item in _RTSS_DIALOG if item != _RTSS_CONFIRM]
+    clicks, _, _, _ = _rtss_flow(monkeypatch, [(0, [_START]), (2, dialog)])
+    with pytest.raises(RuntimeError, match="RTSS"):
+        launcher_start.start_game_via_launcher(Path("NTEGame.exe"))
+    assert clicks == [_START]
+
+
+def test_rtss_confirm_still_visible_never_clicked_again(monkeypatch):
+    clicks, _, _, _ = _rtss_flow(monkeypatch, [(0, [_START]), (2, _RTSS_DIALOG)])
+    with pytest.raises(RuntimeError, match="RTSS"):
+        launcher_start.start_game_via_launcher(Path("NTEGame.exe"))
+    assert clicks == [_START, _RTSS_CONFIRM]
+
+
+def test_rtss_retry_no_game_does_not_repeat_start(monkeypatch):
+    clicks, _, _, _ = _rtss_flow(
+        monkeypatch, [(0, [_START]), (2, _RTSS_DIALOG), (2, [_START])]
+    )
+    with pytest.raises(RuntimeError, match="RTSS"):
+        launcher_start.start_game_via_launcher(Path("NTEGame.exe"))
+    assert clicks == [_START, _RTSS_CONFIRM, _START]
+
+
+def test_unrelated_consent_warning_containing_restart_not_clicked(monkeypatch):
+    dialog = [
+        _RTSS_TITLE,
+        ("请阅读并同意协议后重新启动游戏", (620, 385, 670, 32)),
+        _RTSS_IGNORE,
+        _RTSS_CONFIRM,
+        _START,
+    ]
+    clicks, _, _, _ = _rtss_flow(monkeypatch, [(0, [_START]), (2, dialog)])
+    with pytest.raises(RuntimeError, match="提示"):
+        launcher_start.start_game_via_launcher(Path("NTEGame.exe"))
+    assert clicks == [_START]
+
+
+def test_rtss_warn_captured_for_different_launcher_handle_no_acknowledgement(
+    monkeypatch,
+):
+    clicks, _, _, _ = _rtss_flow(
+        monkeypatch, [(0, [_START]), (2, _RTSS_DIALOG)], hwnd=1234
+    )
+    with pytest.raises(RuntimeError, match="启动器"):
+        launcher_start.start_game_via_launcher(Path("NTEGame.exe"))
+    assert clicks == [_START]
+
+
+def test_rtss_title_ocr_miss_does_not_click_through_warning(monkeypatch):
+    partial = [_RTSS_BODY[0], _RTSS_CONFIRM, _START]
+    clicks, _, _, _ = _rtss_flow(
+        monkeypatch,
+        [(0, [_START]), (2, _RTSS_DIALOG), (2, partial), (2, [_START])],
+        ready=True,
+    )
+    original = launcher_start._read_texts
+    seen = []
+
+    def read(hwnd):
+        items = original(hwnd)
+        seen.append(items)
+        if items == [_START] and len(seen) == 4:
+            assert clicks == [_START, _RTSS_CONFIRM]
+        return items
+
+    monkeypatch.setattr(launcher_start, "_read_texts", read)
+    assert launcher_start.start_game_via_launcher(Path("NTEGame.exe"))
+    assert len(seen) == 4
+    assert clicks == [_START, _RTSS_CONFIRM, _START]
