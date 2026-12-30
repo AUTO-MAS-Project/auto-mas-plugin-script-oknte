@@ -12,17 +12,20 @@ from auto_mas_oknte_adapter.config import OkNteConfig, OkNteUserConfig
 from tests.support import activate_config, build_worker, create_runtime_tree
 
 
-@pytest.mark.parametrize(
-    ("enabled", "mode", "expected"),
-    [
-        (True, "Client", UiVisibility.SHOW),
-        (True, "URL", UiVisibility.HIDE),
-        (False, "Client", UiVisibility.HIDE),
-        (False, "URL", UiVisibility.HIDE),
-    ],
-)
-async def test_client_binding_visibility(enabled, mode, expected):
-    config = await activate_config(OkNteConfig(Game={"Enabled": enabled, "Type": mode}))
+@pytest.mark.parametrize("enabled", [False, True])
+@pytest.mark.parametrize("close", [False, True])
+@pytest.mark.parametrize("mode", ["Client", "URL"])
+async def test_client_binding_visibility(enabled, close, mode):
+    config = await activate_config(
+        OkNteConfig(
+            game_options={"enabled": enabled, "close_on_finish": close, "type": mode}
+        )
+    )
+    expected = (
+        UiVisibility.SHOW
+        if mode == "Client" and (enabled or close)
+        else UiVisibility.HIDE
+    )
     uid = config.users.add(OkNteUserConfig)
     await config.users.commit()
     for entry in (config, config.users[uid]):

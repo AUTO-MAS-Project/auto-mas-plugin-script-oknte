@@ -99,8 +99,8 @@ class OkNteUserConfig(UserEntry):
         return (
             UiVisibility.SHOW
             if script is not None
-            and script.game_options.enabled
             and script.game_options.type == "Client"
+            and (script.game_options.enabled or script.game_options.close_on_finish)
             else UiVisibility.HIDE
         )
 

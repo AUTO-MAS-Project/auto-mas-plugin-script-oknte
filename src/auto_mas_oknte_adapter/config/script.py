@@ -140,7 +140,8 @@ class OkNteConfig(ScriptEntry):
         ui(
             visibility=lambda entry: (
                 UiVisibility.SHOW
-                if entry.game_options.enabled and entry.game_options.type == "Client"
+                if entry.game_options.type == "Client"
+                and (entry.game_options.enabled or entry.game_options.close_on_finish)
                 else UiVisibility.HIDE
             )
         ),

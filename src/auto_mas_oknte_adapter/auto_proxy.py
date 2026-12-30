@@ -599,14 +599,13 @@ class AutoProxyTask(AutoProxyWorker):
         super().__init__(expander, user, config, device=device)
         self.script_config: OkNteConfig = expander.script_config
         self._replay = FailureReplay()
+        game = self.script_config.game_options
+        # 客户端的独立关闭也需要本轮订阅的设备；未绑定时不猜测进程。
         self.game_manager: ClientProcess | None = (
             ClientProcess(device=device)
-            if self.script_config.game_options.enabled
-            and (self.script_config.game_options.type != "Client" or device is not None)
-            and (
-                self.script_config.game_options.launch_before_task
-                or self.script_config.game_options.close_on_finish
-            )
+            if (game.enabled or (game.type == "Client" and game.close_on_finish))
+            and (game.type != "Client" or device is not None)
+            and (game.launch_before_task or game.close_on_finish)
             else None
         )
         self._launched_client: tuple[Path, float] | None = None
@@ -2252,8 +2251,8 @@ class AutoProxyTask(AutoProxyWorker):
             finally:
                 self._bound_url_game = None
         try:
-            if game_type == "Client":
-                # 明确关闭游戏时也清理启动器，包括由本体启动且未开启托管的情况。
+            if game_type == "Client" and self.script_config.game_options.enabled:
+                # 独立关闭只使用本轮游戏句柄；不开启游戏管理时不扩大到启动器。
                 await self._kill_launcher_process(
                     use_script_fallback=not self.script_config.game_options.launch_before_task
                 )
