@@ -26,3 +26,7 @@ $env:AUTO_MAS_HOST_SOURCE = (Get-Location).Path
 $env:PYTHONPATH = "$((Get-Location).Path);$((Get-Location).Path)\plugins\oknte_adapter\src"
 uv run --no-sync python -m pytest plugins/oknte_adapter/tests/ -v
 ```
+
+## 更新日志维护
+
+日常改动按 [碎片规则](changelog.d/README.md) 提交，不直接改根日志。发版 PR 由维护者加 `release` 标签，提升版本后运行 `python scripts/changelog.py collect`，把新版本段和已收录碎片的删除一起提交。标签不会触发发布，现有发版方式不变。
